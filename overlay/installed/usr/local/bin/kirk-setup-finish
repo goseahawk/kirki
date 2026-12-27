@@ -22,6 +22,8 @@ set_release_key() {
 }
 set_release_key INSTALL_DATE "$(date -I)"
 /usr/local/bin/kirk-branding
+# the keyboard layout just chosen, for the desktop as well
+/usr/local/bin/kirk-keyboard-default || true
 
 # root stays locked: the account above has sudo
 passwd -l root >/dev/null 2>&1 || true

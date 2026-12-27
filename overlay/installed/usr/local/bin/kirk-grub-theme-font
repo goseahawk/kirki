@@ -1,21 +1,35 @@
 #!/bin/sh
-# Builds the menu font for the kirki GRUB theme: DM Sans (the kirki typeface)
-# if it's installed, otherwise Noto Sans. If any step fails, the theme keeps GRUB's built-in
-# Unifont, so this can never stop the machine from booting. Run grub-mkconfig afterwards.
+# Builds the menu font for the kirki GRUB theme: DM Sans (the kirki typeface), or Noto Sans if DM Sans isn't
+# installed. If it can't be built, the theme keeps GRUB's built-in Unifont, so this can never stop the machine
+# from booting. Run grub-mkconfig afterwards: it loads every font in the theme's folder.
 T=/boot/grub/themes/kirkus
 command -v grub-mkfont >/dev/null 2>&1 || exit 0
 [ -f "$T/theme.txt" ] || exit 0
-SRC=""
-for f in /usr/share/fonts/kirkus/DMSans-Regular.ttf /usr/share/fonts/noto/NotoSans-Regular.ttf; do
-  [ -f "$f" ] && { SRC=$f; break; }
-done
-[ -n "$SRC" ] || exit 0
 rm -f "$T"/*.pf2
-grub-mkfont -s 18 -o "$T/menu_18.pf2" "$SRC" 2>/dev/null || exit 0
-# Read the name GRUB will know the font by, rather than guessing it.
-name=$(strings -n 8 "$T/menu_18.pf2" 2>/dev/null | grep -m1 -E '^(DM Sans|Noto Sans)')
-if [ -z "$name" ]; then rm -f "$T/menu_18.pf2"; exit 0; fi
-# Menu items and the hint line only; the terminal font stays Unifont (it must be monospaced).
-sed -i -E "/(item_font|^[[:space:]]*font)[[:space:]]*=/s|\"[^\"]*\"|\"$name\"|" "$T/theme.txt"
-echo "GRUB theme font: $name"
+
+# build SIZE OUT SOURCE...: the first source that's installed, as $T/OUT. Prints the name GRUB will
+# know the font by, read from the file rather than guessed.
+build() {
+  size=$1 out=$2; shift 2
+  for src in "$@"; do
+    [ -f "$src" ] || continue
+    if grub-mkfont -s "$size" -o "$T/$out" "$src" 2>/dev/null; then
+      name=$(strings -n 8 "$T/$out" 2>/dev/null | grep -m1 -E '^(DM Sans|Noto Sans)')
+      if [ -n "$name" ]; then echo "$name"; return 0; fi
+    fi
+    break
+  done
+  rm -f "$T/$out"
+  return 1
+}
+# use FILE PROPERTIES NAME: give these properties (an extended regex of their names) that font
+use() {
+  [ -f "$1" ] && sed -i -E "/^[[:space:]]*($2)[[:space:]]*=/s|\"[^\"]*\"|\"$3\"|" "$1"
+}
+
+# Menu items and hint lines; the terminal font stays Unifont (it must be monospaced).
+if menu=$(build 18 menu_18.pf2 /usr/share/fonts/kirkus/DMSans-Regular.ttf /usr/share/fonts/noto/NotoSans-Regular.ttf); then
+  use "$T/theme.txt" 'item_font|selected_item_font|font' "$menu"
+  echo "GRUB theme font: $menu"
+fi
 exit 0

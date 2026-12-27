@@ -1,0 +1,15 @@
+[Unit]
+Description=Move Wi-Fi to 5 GHz if there's Bluetooth sound (%I)
+Documentation=file:///usr/local/bin/kirk-wifi-band
+# Started as a Bluetooth device connects (/etc/udev/rules.d/90-kirk-wifi-band.rules) and as Wi-Fi does
+# (/etc/NetworkManager/dispatcher.d/90-kirk-wifi-band), each with a unit of its own, so that neither is missed.
+After=NetworkManager.service bluetooth.service
+# (for turning it off: updates put this unit back as it is)
+ConditionPathExists=!/etc/kirk-wifi-band.off
+
+[Service]
+Type=oneshot
+# (it takes headphones a moment to say what they are)
+ExecStartPre=/usr/bin/sleep 3
+ExecStart=/usr/local/bin/kirk-wifi-band auto
+TimeoutStartSec=5min

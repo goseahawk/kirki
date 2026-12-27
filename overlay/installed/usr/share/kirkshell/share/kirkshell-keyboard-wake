@@ -1,0 +1,169 @@
+#!/bin/sh
+# Kirkshell: lets a USB keyboard wake the computer from sleep, even with the
+# lid closed. It goes in /usr/lib/systemd/system-sleep, so systemd runs it
+# as root just before sleep ("pre") and just after waking up ("post").
+#
+# Kirkus turns off the wakeup of a Mac's USB controller, because with it on
+# some Macs wake up again right after going to sleep. Then a USB keyboard
+# can't wake the Mac; only opening the lid does. So just before sleep, if a
+# USB keyboard is plugged in and its controller can't wake the computer,
+# this turns the controller's wakeup back on, and keeps everything else on
+# that controller (the built-in keyboard and trackpad, Bluetooth, plugging
+# something in or out) from waking the computer: only a key press on the
+# keyboard does. After waking up, everything goes back as it was.
+#
+# Turned off in Kirkshell Settings (Keyboard, Wake from sleep), it does the
+# opposite: no USB keyboard wakes the computer.
+
+sys=${KIRKSHELL_SYS:-/sys}
+saved=${KIRKSHELL_SAVED:-/run/kirkshell-keyboard-wake}
+devices=$sys/bus/usb/devices
+
+# set_wakeup FILE enabled|disabled: change a power/wakeup setting, noting
+# what it was so that it can be put back
+set_wakeup() {
+    old=$(cat "$1" 2>/dev/null) || return 0
+    case $old in
+        enabled | disabled) ;;
+        *) return 0 ;;   # the device can't wake the computer at all
+    esac
+    [ "$old" != "$2" ] || return 0
+    if { echo "$2" >"$1"; } 2>/dev/null; then
+        echo "$1 $old" >>"$saved"
+    fi
+}
+
+# put_back: undo the changes, last one first (after waking up, or from a
+# sleep that never finished)
+put_back() {
+    [ -f "$saved" ] || return 0
+    tac "$saved" | while read -r file value; do
+        if [ -f "$file" ]; then { echo "$value" >"$file"; } 2>/dev/null; fi
+    done
+    rm -f "$saved"
+}
+
+# The USB devices: the ones plugged in, and the root hubs (usb1, usb2...)
+# that stand for the computer's own ports; not their interfaces (1-2:1.0)
+usb_devices() {
+    for dev in "$devices"/*; do
+        case ${dev##*/} in *:*) continue ;; esac
+        if [ -e "$dev/power" ]; then echo "${dev##*/}"; fi
+    done
+}
+
+# keyboard NAME: whether the device is a keyboard. Like Linux, which lets
+# keyboards (and only them) wake the computer unless told otherwise, this
+# goes by the "boot keyboard" interface that keyboards have for the BIOS.
+keyboard() {
+    for intf in "$devices/$1/$1":*; do
+        [ -f "$intf/bInterfaceClass" ] || continue
+        if [ "$(cat "$intf/bInterfaceClass" "$intf/bInterfaceSubClass" "$intf/bInterfaceProtocol" 2>/dev/null | tr -d '\n')" = 030101 ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# built_in NAME: whether the device is part of the computer, like a Mac's
+# own keyboard and trackpad (they are on USB): Apple calls them "Internal",
+# and the firmware may say they can't be unplugged. A keyboard with USB
+# ports of its own has its keys on a port that can't be unplugged too, but
+# inside the keyboard, so every device from the computer's port down to
+# this one has to be fixed in place.
+built_in() {
+    case $(cat "$devices/$1/product" 2>/dev/null) in
+        *[Ii]nternal*) return 0 ;;
+    esac
+    d=$1
+    while [ "$(cat "$devices/$d/removable" 2>/dev/null)" = fixed ]; do
+        case $d in
+            *.*) d=${d%.*} ;;
+            *) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# controller NAME: the USB controller (a PCI device) the device is on
+controller() {
+    case $1 in
+        usb*) bus=${1#usb} ;;
+        *) bus=${1%%-*} ;;
+    esac
+    (cd -P "$devices/usb$bus/.." 2>/dev/null && pwd)
+}
+
+# Just before sleep: let the USB keyboards plugged in wake the computer
+keyboards_on() {
+    keyboards=" "
+    for name in $(usb_devices); do
+        if keyboard "$name" && ! built_in "$name"; then keyboards="$keyboards$name "; fi
+    done
+    [ "$keyboards" != " " ] || return 0
+
+    # the hubs between them and the computer, left as they are
+    above=" "
+    for name in $keyboards; do
+        d=$name
+        while :; do
+            case $d in *.*) d=${d%.*} ;; *) break ;; esac
+            above="$above$d "
+        done
+    done
+
+    for name in $keyboards; do
+        ctrl=$(controller "$name")
+        # Most controllers can wake the computer already (all but a Mac's,
+        # with Kirkus): then Linux's own settings stay as they are
+        [ -n "$ctrl" ] && [ "$(cat "$ctrl/power/wakeup" 2>/dev/null)" = disabled ] || continue
+        # Only the keyboards wake it: nothing else on the controller does,
+        # and nor does plugging something in or out (the root hubs)
+        for other in $(usb_devices); do
+            [ "$(controller "$other")" = "$ctrl" ] || continue
+            case $keyboards in
+                *" $other "*) set_wakeup "$devices/$other/power/wakeup" enabled ;;
+                *) case $above in *" $other "*) ;; *) set_wakeup "$devices/$other/power/wakeup" disabled ;; esac ;;
+            esac
+        done
+        set_wakeup "$ctrl/power/wakeup" enabled
+        echo "Kirkshell: USB keyboards can wake the computer:$keyboards(controller ${ctrl##*/})"
+    done
+}
+
+# Just before sleep, with the setting off: no USB keyboard wakes it
+keyboards_off() {
+    for name in $(usb_devices); do
+        if keyboard "$name"; then set_wakeup "$devices/$name/power/wakeup" disabled; fi
+    done
+}
+
+# wanted: the setting, from the Kirkshell settings of whoever is using the
+# computer. On unless "keyboardWake" is false there.
+wanted() {
+    file=${KIRKSHELL_SETTINGS:-}
+    if [ -z "$file" ]; then
+        session=$(timeout 5 loginctl show-seat seat0 --property=ActiveSession --value 2>/dev/null)
+        [ -n "$session" ] || return 0
+        user=$(timeout 5 loginctl show-session "$session" --property=Name --value 2>/dev/null)
+        [ -n "$user" ] || return 0
+        home=$(getent passwd "$user" | cut -d: -f6)
+        [ -n "$home" ] || return 0
+        file=$home/.config/kirkshell/settings.json
+    fi
+    ! grep -Eq '"keyboardWake"[[:space:]]*:[[:space:]]*false' "$file" 2>/dev/null
+}
+
+case $1 in
+    pre)
+        put_back
+        case $2 in
+            hibernate) ;;   # the computer is off then: nothing wakes it
+            *) if wanted; then keyboards_on; else keyboards_off; fi ;;
+        esac
+        ;;
+    post)
+        put_back
+        ;;
+esac
+exit 0

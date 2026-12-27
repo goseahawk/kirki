@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Kirkshell
+Comment=The kirki desktop
+Exec=/usr/local/bin/kirk-session
+Type=Application
+DesktopNames=Hyprland

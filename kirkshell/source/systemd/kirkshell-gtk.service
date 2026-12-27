@@ -1,0 +1,15 @@
+[Unit]
+Description=Kirkshell: colors and window buttons for GTK and GNOME-style apps
+Documentation=https://github.com/goseahawk/Kirkshell
+# On while the session runs, off when it ends (bin/kirkshell-gtk). The shell
+# and KDE's helper for GTK apps (kded) write some of the same files, so this
+# is done before they start, and undone when they have stopped.
+PartOf=graphical-session.target
+Before=kirkshell-shell.service plasma-kded6.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%h/.local/share/kirkshell/bin/kirkshell-gtk on
+ExecStop=%h/.local/share/kirkshell/bin/kirkshell-gtk off
+Slice=background.slice

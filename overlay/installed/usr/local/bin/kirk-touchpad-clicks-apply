@@ -1,39 +1,86 @@
 #!/bin/sh
-# Root helper for "Touchpad Clicks" in System Settings (run through pkexec):
-#     kirk-touchpad-clicks-apply ignore    ignore the touchpad's physical clicks (tap instead)
-#     kirk-touchpad-clicks-apply use       use them again (the normal setting)
-#     kirk-touchpad-clicks-apply status    prints ignore or use
-# It adds or removes one marked section in libinput's local overrides, which every part of the
-# system reads at startup (desktop, login screen), so a restart applies it.
+# Root helper for "Physical clicks: Ignore" in Kirkshell Settings > Touchpad (which runs it through
+# pkexec). A touchpad is named by its vendor and product numbers, in decimal or 0x hex:
+#     kirk-touchpad-clicks-apply status VENDOR PRODUCT     prints ignore or use (no root needed)
+#     kirk-touchpad-clicks-apply list                      the touchpads whose clicks are ignored
+#     kirk-touchpad-clicks-apply set VENDOR PRODUCT ignore|use NAME [VENDOR PRODUCT ignore|use NAME]...
+# Ignoring adds a section for that touchpad to libinput's local overrides, which drops its button
+# presses; tapping still clicks. Everything that handles input reads the file when it starts (the
+# desktop at login, the login screen), so a change applies at the next login. NAME is only written
+# as a comment.
+# An earlier kirki ignored every touchpad's clicks in one section: `status` still reports it, and
+# the first `set` replaces it with sections for the touchpads it's given.
 set -eu
 F=/etc/libinput/local-overrides.quirks
-BEGIN='# >>> kirkus: ignore physical touchpad clicks (System Settings > Touchpad Clicks)'
+OLD_BEGIN='# >>> kirkus: ignore physical touchpad clicks (System Settings > Touchpad Clicks)'
+BEGIN='# >>> kirkus: ignore the physical clicks of touchpad'      # followed by " vvvv:pppp"
 END='# <<< kirkus'
 
-status() { if [ -f "$F" ] && grep -qxF "$BEGIN" "$F"; then echo ignore; else echo use; fi; }
+die() { echo "kirk-touchpad-clicks-apply: $*" >&2; exit 2; }
+hex4() {   # a vendor or product number, decimal or 0x hex, as 4 lowercase hex digits
+  case $1 in
+    0[xX][0-9a-fA-F]*) n=$(printf '%d' "$1" 2>/dev/null) || die "not a number: $1" ;;
+    *[!0-9]*|'') die "not a number: $1" ;;
+    *) n=$1 ;;
+  esac
+  [ "$n" -le 65535 ] || die "out of range: $1"
+  printf '%04x' "$n"
+}
+has_line() { [ -f "$F" ] && grep -qxF "$1" "$F"; }
 
 case ${1:-} in
-  status) status; exit 0 ;;
-  ignore|use) ;;
-  *) echo "usage: kirk-touchpad-clicks-apply ignore|use|status" >&2; exit 2 ;;
+  status)
+    [ $# -eq 3 ] || die "usage: status VENDOR PRODUCT"
+    v=$(hex4 "$2") || exit 2; p=$(hex4 "$3") || exit 2; id="$v:$p"
+    if has_line "$OLD_BEGIN" || has_line "$BEGIN $id"; then echo ignore; else echo use; fi
+    exit 0 ;;
+  list)
+    has_line "$OLD_BEGIN" && echo all
+    [ -f "$F" ] && sed -n "s/^$BEGIN \([0-9a-f]\{4\}:[0-9a-f]\{4\}\)\$/\1/p" "$F"
+    exit 0 ;;
+  set) shift ;;
+  *) die "usage: status VENDOR PRODUCT | list | set VENDOR PRODUCT ignore|use NAME..." ;;
 esac
-[ "$(id -u)" -eq 0 ] || { echo "Run as root." >&2; exit 1; }
+[ $# -ge 4 ] && [ $(( $# % 4 )) -eq 0 ] || die "set takes VENDOR PRODUCT ignore|use NAME, once per touchpad"
+[ "$(id -u)" -eq 0 ] || die "run as root"
+
+# check everything before changing anything
+skip=$OLD_BEGIN
+add=""
+while [ $# -gt 0 ]; do
+  v=$(hex4 "$1") || exit 2; p=$(hex4 "$2") || exit 2; id="$v:$p"   # (a failure inside $() alone wouldn't stop the script)
+  case $3 in ignore|use) ;; *) die "neither ignore nor use: $3" ;; esac
+  name=$(printf '%s' "$4" | tr '\000-\037' ' ' | cut -c1-120)
+  skip="$skip
+$BEGIN $id"
+  if [ "$3" = ignore ]; then
+    V=$(printf '%s' "$v" | tr a-f A-F); P=$(printf '%s' "$p" | tr a-f A-F)
+    add="$add$BEGIN $id
+# ${name:-touchpad}
+[kirki ignore clicks $id]
+MatchUdevType=touchpad
+MatchVendor=0x$V
+MatchProduct=0x$P
+AttrEventCode=-BTN_LEFT;-BTN_RIGHT;-BTN_MIDDLE;
+$END
+"
+  fi
+  shift 4
+done
 
 mkdir -p /etc/libinput
 tmp=$(mktemp /etc/libinput/.local-overrides.XXXXXX)
-# everything except our section
+trap 'rm -f "$tmp"' EXIT
 if [ -f "$F" ]; then
-  awk -v b="$BEGIN" -v e="$END" '$0 == b {skip = 1; next} skip && $0 == e {skip = 0; next} !skip' "$F" > "$tmp"
+  # everything except the old all-touchpads section and the sections of the touchpads given
+  printf '%s\n' "$skip" | awk -v e="$END" '
+    NR == FNR { skip[$0] = 1; next }
+    $0 in skip { dropping = 1; next }
+    dropping && $0 == e { dropping = 0; next }
+    !dropping' - "$F" > "$tmp"
 fi
-if [ "$1" = ignore ]; then
-  cat >> "$tmp" <<QUIRK
-$BEGIN
-[kirkus ignore touchpad clicks]
-MatchUdevType=touchpad
-AttrEventCode=-BTN_LEFT;-BTN_RIGHT;-BTN_MIDDLE;
-$END
-QUIRK
-fi
+printf '%s' "$add" >> "$tmp"
 chmod 644 "$tmp"
 if [ -s "$tmp" ]; then mv "$tmp" "$F"; else rm -f "$tmp" "$F"; fi
-status
+trap - EXIT
+"$0" list

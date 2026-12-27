@@ -1,0 +1,9 @@
+#!/bin/bash
+# Kirkshell login session (installed as /usr/local/bin/kirkshell-session).
+# Starts the Kirkshell set up for this account, or plain Hyprland for an
+# account that does not have Kirkshell.
+start="$HOME/.local/share/kirkshell/bin/kirkshell-start"
+if [ -x "$start" ]; then
+    exec "$start" "$@"
+fi
+exec start-hyprland "$@"

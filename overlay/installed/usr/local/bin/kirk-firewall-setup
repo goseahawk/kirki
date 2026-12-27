@@ -3,7 +3,7 @@
 # or after the update that added the firewall). Blocks incoming connections, allows outgoing ones,
 # and lets KDE Connect through so phones can still pair. ufw's own rules already allow DHCP and
 # network discovery (mDNS), which printers and file sharing use.
-# Runs only once: if you switch the firewall off in System Settings, it stays off.
+# Runs only once: if you switch the firewall off (Settings, Firewall; kirk-firewall), it stays off.
 MARK=/var/lib/kirk-firewall-setup
 command -v ufw >/dev/null || exit 0          # not installed yet; try again next start
 ufw default deny incoming >/dev/null &&

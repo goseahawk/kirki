@@ -1,0 +1,509 @@
+#!/bin/bash
+# Window title bars, and apps' own title bars and buttons: two small
+# Hyprland plugins, built here for the Hyprland installed on this computer.
+#   hyprbars   the title bars (from github.com/hyprwm/hyprland-plugins)
+#   minimize   finds the apps that draw their own title bar, passes on what
+#              apps ask for with their own buttons (minimize, maximize), and
+#              brings a maximized window back to its size when it is dragged
+#              (Kirkshell's, in plugins/minimize)
+# A plugin only works with the Hyprland it was built for. When Hyprland is
+# updated during a session, kirkshell-titlebars.service builds them for the
+# new one straight away, into next/: the Hyprland running keeps the ones it
+# has (it must not load these), and the next login moves them in, so they
+# are there as the new Hyprland starts.
+#
+#   kirkshell-titlebars build     build them if missing or out of date
+#   kirkshell-titlebars rebuild   build them again anyway
+#   kirkshell-titlebars status    say whether they are ready (exit 0), being
+#                                 set up now (3) or not (1)
+#   kirkshell-titlebars check     at login: move in what was built ahead, and
+#                                 put aside builds for another Hyprland
+#   kirkshell-titlebars session   from kirkshell-titlebars.service: build what
+#                                 is needed, in the background
+#
+# build, rebuild and status take "minimize" to work on that plugin alone
+# (the installer does that with title bars turned off).
+
+set -u
+# Nobody is there to type a password in the background (the source is
+# public), and a download that has stalled stops
+export GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
+
+KIRKSHELL_DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/kirkshell
+DIR=$STATE/plugins
+NEXT=$DIR/next
+SRC=${XDG_CACHE_HOME:-$HOME/.cache}/kirkshell/hyprland-plugins
+REPO=${KIRKSHELL_PLUGINS_REPO:-https://github.com/hyprwm/hyprland-plugins.git}
+MINIMIZE_SRC=$KIRKSHELL_DIR/plugins/minimize/main.cpp
+SETTINGS=${XDG_CONFIG_HOME:-$HOME/.config}/kirkshell/settings.json
+RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+# (the tests use pretend ones, and don't wait long)
+PC=${KIRKSHELL_HYPRLAND_PC:-/usr/share/pkgconfig/hyprland.pc}
+VERSION_H=${KIRKSHELL_HYPRLAND_VERSION_H:-/usr/include/hyprland/src/version.h}
+PACMAN_LOCK=${KIRKSHELL_PACMAN_LOCK:-/var/lib/pacman/db.lck}
+PACMAN_POLL=${KIRKSHELL_PACMAN_POLL:-5}
+# Seconds between tries to download, in the background
+RETRY_DELAYS=${KIRKSHELL_RETRY_DELAYS:-10 20 30 60 60 120 120 180}
+PLUGINS=(minimize hyprbars)
+
+OUT=$DIR      # where builds go (see slot)
+PATIENT=0     # in the background: wait for the network, don't repeat a failed build
+RELOAD=0      # have Hyprland load each build as soon as it is done
+INSTALLED=    # what installed() says, once it has been asked for all of check
+
+say() { [ "${QUIET:-0}" = 1 ] || printf '%s\n' "$*"; }
+
+label() {
+    case $1 in
+        hyprbars) echo "Title bars" ;;
+        minimize) echo "Apps' own title bars and buttons" ;;
+    esac
+}
+
+# What a build has to match: Hyprland's version, the commit it was built
+# from, and the Hyprland program itself (it changes when Arch builds it
+# again, which it often does without a new version).
+installed() {
+    local version commit hyprland
+    # (at login it is asked for more than once, and all waits for it)
+    [ -z "${INSTALLED:-}" ] || { printf '%s\n' "$INSTALLED"; return; }
+    [ -r "$PC" ] && [ -r "$VERSION_H" ] || return 1
+    version=$(sed -n 's/^Version: *//p' "$PC")
+    commit=$(sed -n 's/^#define GIT_COMMIT_HASH *"\(.*\)"/\1/p' "$VERSION_H")
+    hyprland=$(command -v Hyprland) || return 1
+    [ -n "$version" ] && [ -n "$commit" ] || return 1
+    printf '%s\n%s %s\n' "$version" "$commit" "$(stat -Lc '%s-%Y' "$hyprland")"
+}
+
+# ...and Kirkshell's own plugin its source, so a Kirkshell update rebuilds it
+wanted() {
+    local hyprland
+    hyprland=$(installed) || return 1
+    case $1 in
+        hyprbars) printf '%s\n' "$hyprland" ;;
+        minimize)
+            [ -r "$MINIMIZE_SRC" ] || return 1
+            printf '%s\nsource %s\n' "$hyprland" "$(sha256sum < "$MINIMIZE_SRC" | cut -c1-16)" ;;
+    esac
+}
+
+# The plugin's file in DIR (default: where Hyprland loads them from), for a
+# build described as VERSION (what wanted() says, or the .version file).
+# Kirkshell's own is named after its source: Hyprland, finding another file
+# in its settings, unloads the plugin it has and loads the new one as it
+# reloads them, so an update needs no new login.
+# (hypr/kirkshell/session.lua finds it the same way.)
+so_file() {   # so_file NAME VERSION [DIR]
+    local source dir=${3:-$DIR}
+    case $1 in
+        minimize)
+            source=$(sed -n 's/^source \([0-9a-f]*\)$/\1/p' <<<"$2")
+            [ -n "$source" ] || return 1
+            printf '%s\n' "$dir/minimize-$source.so" ;;
+        *) printf '%s\n' "$dir/$1.so" ;;
+    esac
+}
+
+# Built in DIR from the source there is, for the Hyprland installed
+up_to_date() {   # up_to_date NAME [DIR]
+    local dir=${2:-$DIR} want so
+    want=$(wanted "$1") && so=$(so_file "$1" "$want" "$dir") || return 1
+    [ -s "$so" ] && [ "$(cat "$dir/$1.version" 2>/dev/null)" = "$want" ]
+}
+
+# Built for the Hyprland installed (from older source maybe, which still works)
+for_this_hyprland() {
+    local want built so
+    want=$(installed) || return 1
+    [ -r "$DIR/$1.version" ] && built=$(<"$DIR/$1.version") || return 1
+    # (or a build from before the files were named after their source)
+    so=$(so_file "$1" "$built") && [ -s "$so" ] || so=$DIR/$1.so
+    [ -s "$so" ] && [ "$(head -n 2 <<<"$built")" = "$want" ]
+}
+
+# The Hyprlands running for you ("signature pid" each), from the lock file
+# Hyprland keeps in $XDG_RUNTIME_DIR/hypr/<signature>/ (its pid first)
+instances() {
+    local lock pid sig
+    for lock in "$RUNTIME"/hypr/*/hyprland.lock; do
+        pid=$(head -n 1 "$lock" 2>/dev/null) || continue
+        [[ $pid =~ ^[0-9]+$ ]] && [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = Hyprland ] || continue
+        sig=${lock%/hyprland.lock}
+        printf '%s %s\n' "${sig##*/}" "$pid"
+    done
+}
+
+# The programs they run (the tests give stand-ins, one a line, in
+# KIRKSHELL_RUNNING_HYPRLAND; empty: none running)
+running_programs() {
+    local pid
+    if [ -n "${KIRKSHELL_RUNNING_HYPRLAND+x}" ]; then
+        [ -z "$KIRKSHELL_RUNNING_HYPRLAND" ] || printf '%s\n' "$KIRKSHELL_RUNNING_HYPRLAND"
+        return 0
+    fi
+    while read -r _ pid; do echo "/proc/$pid/exe"; done < <(instances)
+}
+
+# Is a Hyprland from before an update running? Its program is no longer the
+# one installed: pacman put a new file in its place. It keeps the builds it
+# has, and must never load ones made for the new one.
+old_hyprland_running() {
+    local now was exe
+    now=$(stat -Lc '%d:%i' "$(command -v Hyprland)" 2>/dev/null) || return 1
+    while IFS= read -r exe; do
+        was=$(stat -Lc '%d:%i' "$exe" 2>/dev/null) && [ "$was" != "$now" ] && return 0
+    done < <(running_programs)
+    return 1
+}
+
+# Where builds go: here, or into next/ while a Hyprland from before an update
+# is running (they are moved here at the next login)
+slot() {
+    if old_hyprland_running; then echo "$NEXT"; else echo "$DIR"; fi
+}
+
+# Ready: built here for the Hyprland installed, or made ahead in next/ while
+# one from before an update is running
+ready() {
+    up_to_date "$1" "$DIR" || { [ "$OUT" = "$NEXT" ] && up_to_date "$1" "$NEXT"; }
+}
+
+# Is a build going on now (it holds the lock)?
+building() {
+    [ -e "$DIR/.lock" ] && ! flock -n "$DIR/.lock" true
+}
+
+# One build at a time: wait for one going on
+lock() {
+    mkdir -p "$DIR"
+    exec 9>"$DIR/.lock"
+    if ! flock -n 9; then
+        say "This is being built already; waiting for that..."
+        flock 9
+    fi
+}
+
+# Put aside the builds of Kirkshell's own plugin in DIR other than KEEP: the
+# one Hyprland may have loaded is kept as minimize-old.so (it unloads it once
+# it loads the new one); older ones go.
+put_aside() {   # put_aside DIR KEEP
+    local dir=$1 keep=$2 old current
+    current=$(so_file minimize "$(cat "$dir/minimize.version" 2>/dev/null)" "$dir")
+    for old in "$dir"/minimize.so "$dir"/minimize-*.so; do
+        case $old in
+            "$keep"|"$current"|"$dir/minimize-old.so") ;;
+            *) if [ -e "$old" ]; then mv -f "$old" "$dir/minimize-old.so"; fi ;;
+        esac
+    done
+    if [ -n "$current" ] && [ "$current" != "$keep" ] && [ -e "$current" ]; then
+        mv -f "$current" "$dir/minimize-old.so"
+    fi
+}
+
+# Builds made ahead in next/ for the Hyprland installed: move them here,
+# where Hyprland loads them from. Fails if there were none.
+promote() {
+    local want name built so moved=1
+    want=$(installed) || return 1
+    for name in "${PLUGINS[@]}"; do
+        [ -r "$NEXT/$name.version" ] && built=$(<"$NEXT/$name.version") || continue
+        so=$(so_file "$name" "$built" "$NEXT") && [ -s "$so" ] || continue
+        [ "$(head -n 2 <<<"$built")" = "$want" ] || continue
+        up_to_date "$name" && continue
+        [ "$name" = minimize ] && put_aside "$DIR" "$DIR/${so##*/}"
+        mv -f "$so" "$DIR/${so##*/}" && mv -f "$NEXT/$name.version" "$DIR/$name.version" && moved=0
+    done
+    return $moved
+}
+
+# Have each Hyprland running for you load what was built: it loads the
+# builds made for it as it reads its settings again
+reload() {
+    local sig
+    while read -r sig _; do
+        HYPRLAND_INSTANCE_SIGNATURE=$sig hyprctl reload >/dev/null 2>&1
+    done < <(instances)
+}
+
+# After an update: wait for pacman to finish (it may still be putting
+# Hyprland's files in place), an hour at most. A lock left from before the
+# computer started is no update going on.
+wait_for_pacman() {
+    local tries=720 boot
+    boot=$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) ))
+    while [ -e "$PACMAN_LOCK" ] && [ "$(stat -c %Y "$PACMAN_LOCK" 2>/dev/null || echo 0)" -ge "$boot" ] &&
+            [ "$tries" -gt 0 ]; do
+        sleep "$PACMAN_POLL"
+        tries=$((tries - 1))
+    done
+}
+
+# Run a download (COMMAND...). In the background it tries again for a while:
+# just after login the network may not be up yet.
+download() {
+    local delay delays=()
+    [ "$PATIENT" = 1 ] && read -ra delays <<<"$RETRY_DELAYS"
+    "$@" && return 0
+    for delay in "${delays[@]}"; do
+        sleep "$delay"
+        "$@" && return 0
+    done
+    return 1
+}
+
+# The title bar plugin's source at REF (HEAD: the newest)
+fetch_source() {
+    if [ -d "$SRC/.git" ]; then
+        timeout 300 git -C "$SRC" fetch -q --depth 1 origin "$1" && git -C "$SRC" checkout -q --detach FETCH_HEAD
+    else
+        timeout 300 git clone -q --depth 1 "$REPO" "$SRC"
+    fi 2>>"$DIR/download.log"
+}
+
+# A build of NAME for the Hyprland installed failed less than a day ago
+# (from exactly MADE, if given: what it was made from). In the background a
+# build that failed is tried again once something it is made from changes,
+# or a day later.
+failed_before() {   # failed_before NAME [MADE]
+    local hyprland mark=$DIR/.failed-$1
+    hyprland=$(installed) || return 1
+    [ "$(head -n 2 "$mark" 2>/dev/null)" = "$hyprland" ] && [ -n "$(find "$mark" -mmin -1440 2>/dev/null)" ] &&
+        { [ $# = 1 ] || [ "$(cat "$mark")" = "$2" ]; }
+}
+
+missing_tools() {
+    local tool missing=()
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null || missing+=("$tool")
+    done
+    printf '%s\n' "${missing[@]}"
+}
+
+build_hyprbars() {
+    local want=$1 commit pin made
+    say "Building window title bars for Hyprland $(head -1 <<<"$want") (takes a minute or two)..."
+    commit=$(sed -n '2s/ .*//p' <<<"$want")
+    : > "$DIR/download.log"
+
+    # The plugin source: the newest, then the version made for this Hyprland
+    if ! download fetch_source HEAD; then
+        echo "Title bars: could not download the plugin source from $REPO" >&2
+        return 1
+    fi
+    pin=$(awk -F'"' -v c="$commit" '$2 == c { print $4; exit }' "$SRC/hyprpm.toml" 2>/dev/null)
+    if [ -n "$pin" ] && [ "$(git -C "$SRC" rev-parse HEAD)" != "$pin" ] && ! download fetch_source "$pin"; then
+        echo "Title bars: could not download the plugin version for this Hyprland" >&2
+        return 1
+    fi
+    made="$want
+plugins $(git -C "$SRC" rev-parse HEAD 2>/dev/null)"
+    if [ "$PATIENT" = 1 ] && failed_before hyprbars "$made"; then
+        echo "Title bars: the build failed. What went wrong is in $DIR/build.log" >&2
+        return 1
+    fi
+
+    if [ -e "$SRC/hyprbars/hyprbars.so" ]; then mv -f "$SRC/hyprbars/hyprbars.so" "$SRC/hyprbars/hyprbars.so.old"; fi
+    if ! nice -n 10 make -C "$SRC/hyprbars" > "$DIR/build.log" 2>&1 || [ ! -s "$SRC/hyprbars/hyprbars.so" ]; then
+        printf '%s\n' "$made" > "$DIR/.failed-hyprbars"
+        echo "Title bars: the build failed. What went wrong is in $DIR/build.log:" >&2
+        tail -n 15 "$DIR/build.log" >&2
+        return 1
+    fi
+    if [ -s "$DIR/.failed-hyprbars" ]; then : > "$DIR/.failed-hyprbars"; fi
+    # Replace the old one in one step: a running Hyprland keeps using its copy.
+    cp "$SRC/hyprbars/hyprbars.so" "$OUT/hyprbars.so.new" && mv -f "$OUT/hyprbars.so.new" "$OUT/hyprbars.so" &&
+        printf '%s\n' "$want" > "$OUT/hyprbars.version"
+}
+
+build_minimize() {
+    local want=$1 log=$DIR/minimize-build.log flags libs so
+    if [ "$PATIENT" = 1 ] && failed_before minimize "$want"; then
+        echo "Apps' own title bars and buttons: the build failed. What went wrong is in $log" >&2
+        return 1
+    fi
+    say "Building the part for apps' own title bars and buttons..."
+    # (xcb: it reads what X11 apps ask for)
+    if ! flags=$(pkg-config --cflags pixman-1 libdrm hyprland libinput libudev wayland-server xkbcommon xcb 2>"$log") ||
+            ! libs=$(pkg-config --libs xcb 2>>"$log"); then
+        printf '%s\n' "$want" > "$DIR/.failed-minimize"
+        echo "Apps' own title bars and buttons: Hyprland's development files are incomplete. See $log" >&2
+        return 1
+    fi
+    so=$(so_file minimize "$want" "$OUT") || return 1
+    # shellcheck disable=SC2086 # the flags are words
+    if ! nice -n 10 g++ -shared -fPIC --no-gnu-unique -std=c++2b -O2 \
+            "$MINIMIZE_SRC" -o "$OUT/minimize.so.new" $flags $libs > "$log" 2>&1 || [ ! -s "$OUT/minimize.so.new" ]; then
+        printf '%s\n' "$want" > "$DIR/.failed-minimize"
+        echo "Apps' own title bars and buttons: the build failed. What went wrong is in $log:" >&2
+        tail -n 15 "$log" >&2
+        return 1
+    fi
+    if [ -s "$DIR/.failed-minimize" ]; then : > "$DIR/.failed-minimize"; fi
+    put_aside "$OUT" "$so"
+    mv -f "$OUT/minimize.so.new" "$so" && printf '%s\n' "$want" > "$OUT/minimize.version"
+}
+
+# Can these be built here? Says what is missing if not.
+can_build() {   # can_build PLUGIN...
+    local tools=(g++ pkg-config)
+    if ! installed >/dev/null; then
+        echo "Hyprland's development files are missing (they come with the hyprland package)." >&2
+        return 2
+    fi
+    if [[ " $* " == *" minimize "* ]] && [ ! -r "$MINIMIZE_SRC" ]; then
+        echo "Apps' own title bars and buttons: $MINIMIZE_SRC is missing; run: kirkshell update" >&2
+        return 2
+    fi
+    [[ " $* " == *" hyprbars "* ]] && tools+=(make git)
+    if [ -n "$(missing_tools "${tools[@]}")" ]; then
+        echo "This needs a compiler. Install it with:  sudo pacman -S --needed gcc make pkgconf git" >&2
+        return 2
+    fi
+    mkdir -p "$DIR" "$(dirname "$SRC")"
+}
+
+# Build them into OUT (with the lock held)
+build_each() {   # build_each FORCE PLUGIN...
+    local force=$1 name want failed=0
+    shift
+    mkdir -p "$OUT"
+    for name in "$@"; do
+        if [ "$force" = 0 ] && ready "$name"; then continue; fi
+        if want=$(wanted "$name") && "build_$name" "$want"; then
+            if [ "$RELOAD" = 1 ] && [ "$OUT" = "$DIR" ]; then reload; fi
+        else
+            failed=1
+        fi
+    done
+    return $failed
+}
+
+build() {   # build FORCE PLUGIN...
+    local force=$1 name todo=()
+    shift
+    OUT=$(slot)
+    for name in "$@"; do
+        if [ "$force" = 1 ] || ! ready "$name"; then todo+=("$name"); fi
+    done
+    if [ ${#todo[@]} -gt 0 ]; then
+        can_build "${todo[@]}" || return
+        lock
+        OUT=$(slot)
+        build_each "$force" "${todo[@]}" || return 1
+    fi
+    for name in "$@"; do say "$(label "$name"): ready"; done
+    if [ "$OUT" = "$NEXT" ]; then
+        say "(For the new version of Hyprland, which starts when you next log in.)"
+    fi
+}
+
+# A notification, once a session for each WHAT
+tell() {   # tell WHAT ICON TITLE TEXT
+    local session=${HYPRLAND_INSTANCE_SIGNATURE:-none}
+    [ "$(head -n 1 "$DIR/.told" 2>/dev/null)" = "$session" ] || printf '%s\n' "$session" > "$DIR/.told"
+    grep -qxF -- "$1" "$DIR/.told" && return 0
+    printf '%s\n' "$1" >> "$DIR/.told"
+    notify-send -a Kirkshell -i "$2" "$3" "$4" 2>/dev/null
+}
+
+# The plugins a command works on: all, or those named
+pick() {
+    case ${1:-} in
+        "") printf '%s\n' "${PLUGINS[@]}" ;;
+        minimize|hyprbars) echo "$1" ;;
+        titlebars) echo hyprbars ;;
+        *) echo "kirkshell titlebars: unknown part: $1" >&2; return 2 ;;
+    esac
+}
+
+titlebars_off() {
+    grep -qs '"titleBars"[[:space:]]*:[[:space:]]*false' "$SETTINGS"
+}
+
+cmd=${1:-build}
+[ $# -gt 0 ] && shift
+case $cmd in
+    build|rebuild)
+        list=$(pick "$@") || exit 2
+        mapfile -t names <<<"$list"
+        build "$([ "$cmd" = rebuild ] && echo 1 || echo 0)" "${names[@]}" ;;
+    status)
+        list=$(pick "$@") || exit 2
+        mapfile -t names <<<"$list"
+        OUT=$(slot)
+        rc=0
+        for name in "${names[@]}"; do
+            if ready "$name"; then echo "$(label "$name"): ready"
+            elif building; then echo "$(label "$name"): being set up"; rc=3
+            elif [ -f "$OUT/$name.version" ]; then echo "$(label "$name"): built for another version; run: kirkshell titlebars build"; rc=1
+            else echo "$(label "$name"): not built yet; run: kirkshell titlebars build"; rc=1; fi
+        done
+        exit $rc ;;
+    check)
+        # Before Hyprland starts: move in the builds made ahead for it (unless
+        # they are still being made), and never load one made for another
+        # Hyprland (without its .version file it isn't; it is built again in
+        # the session).
+        [ -d "$DIR" ] || exit 0
+        INSTALLED=$(installed)
+        exec 9>"$DIR/.lock"
+        flock -n 9 && promote
+        rc=0
+        for name in "${PLUGINS[@]}"; do
+            if [ -e "$DIR/$name.version" ] && ! for_this_hyprland "$name"; then
+                mv -f "$DIR/$name.version" "$DIR/$name.version.old"
+                rc=1
+            fi
+        done
+        exit $rc ;;
+    session)
+        # From kirkshell-titlebars.service: as the session starts, when
+        # Hyprland is updated (once pacman is done) and every hour. Builds
+        # what the Hyprland installed needs: for this session, which loads
+        # each one as it is done, or, while the session's Hyprland is from
+        # before an update, ahead for the next login. Says so (once a
+        # session) if this session's can't be set up. Title bars only if
+        # they are on; the minimize part always.
+        PATIENT=1 RELOAD=1
+        wait_for_pacman
+        names=()
+        for name in "${PLUGINS[@]}"; do
+            [ "$name" = hyprbars ] && titlebars_off && continue
+            names+=("$name")
+        done
+        lock
+        OUT=$(slot)
+        if [ "$OUT" = "$DIR" ] && promote; then reload; fi
+        todo=()
+        for name in "${names[@]}"; do ready "$name" || todo+=("$name"); done
+        [ ${#todo[@]} = 0 ] && exit 0
+        if errors=$(can_build "${todo[@]}" 2>&1); then
+            # This session has no title bars until they are built
+            if [ "$OUT" = "$DIR" ] && [[ " ${todo[*]} " == *" hyprbars "* ]] && ! failed_before hyprbars; then
+                tell building dialog-information "Setting up window title bars" \
+                    "Windows get their title bars back in a minute or two."
+            fi
+            { errors=$(build_each 0 "${todo[@]}" 2>&1 >&3); } 3>&1
+            status=$?
+        else
+            status=2
+        fi
+        [ -z "$errors" ] || printf '%s\n' "$errors" >&2
+        # Made for the next login, which has come meanwhile: use them now
+        if [ "$OUT" = "$NEXT" ] && [ "$(slot)" = "$DIR" ] && promote; then
+            OUT=$DIR
+            reload
+        fi
+        if [ "$status" != 0 ] && [ "$OUT" = "$DIR" ]; then
+            if [[ " ${todo[*]} " == *" hyprbars "* ]] && ! up_to_date hyprbars; then
+                title="Window title bars could not be set up"
+            else
+                title="Apps' own title bars and buttons could not be set up"
+            fi
+            tell "$title" dialog-warning "$title" "$(printf '%s\n' "$errors" | head -3)
+Kirkshell tries again later by itself. To try now, run in Konsole: kirkshell titlebars build"
+        fi
+        exit "$status" ;;
+    *) echo "usage: kirkshell titlebars [build|rebuild|status]" >&2; exit 2 ;;
+esac

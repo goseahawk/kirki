@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Installed by Kirkshell as /usr/share/polkit-1/actions/org.kirkshell.admin.policy:
+     what Kirkshell Settings' helper (share/kirkshell-admin) may change once
+     polkit has asked for a password. One rule for each of its commands (pkexec
+     picks it by the command, exec.argv1): an administrator's password, which
+     is remembered for a few minutes, or, to change your own password, your
+     own. Only how the login screen looks for you needs none. -->
+<policyconfig>
+  <vendor>Kirkshell</vendor>
+  <vendor_url>https://github.com/goseahawk/Kirkshell</vendor_url>
+
+  <action id="org.kirkshell.admin.locale">
+    <description>Add languages to the computer</description>
+    <message>Adding a language to the computer needs an administrator's password.</message>
+    <icon_name>preferences-desktop-locale</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/kirkshell/kirkshell-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">locale</annotate>
+  </action>
+
+  <action id="org.kirkshell.admin.autologin">
+    <description>Change who is logged in automatically</description>
+    <message>Changing automatic login needs an administrator's password.</message>
+    <icon_name>preferences-system-users</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/kirkshell/kirkshell-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">autologin</annotate>
+  </action>
+
+  <action id="org.kirkshell.admin.loginscreen">
+    <description>Change the login screen</description>
+    <message>Changing the login screen needs an administrator's password.</message>
+    <icon_name>preferences-system-users</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/kirkshell/kirkshell-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">loginscreen</annotate>
+  </action>
+
+  <action id="org.kirkshell.admin.look">
+    <description>Show your wallpaper, colors and clock on the login screen</description>
+    <message>Your wallpaper, colors and clock are shown on the login screen.</message>
+    <icon_name>preferences-system-users</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/kirkshell/kirkshell-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">look</annotate>
+  </action>
+
+  <action id="org.kirkshell.admin.printing">
+    <description>Install and turn on printing</description>
+    <message>Setting up printing needs an administrator's password.</message>
+    <icon_name>preferences-devices-printer</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/kirkshell/kirkshell-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">printing</annotate>
+  </action>
+
+  <action id="org.kirkshell.admin.own-password">
+    <description>Change your own password</description>
+    <message>Type your current password to change it.</message>
+    <icon_name>preferences-system-users</icon_name>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/kirkshell/kirkshell-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">mypassword</annotate>
+  </action>
+
+  <action id="org.kirkshell.admin.password">
+    <description>Change someone else's password</description>
+    <message>Changing someone else's password needs an administrator's password.</message>
+    <icon_name>preferences-system-users</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/kirkshell/kirkshell-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">password</annotate>
+  </action>
+
+  <action id="org.kirkshell.admin.adduser">
+    <description>Add an account</description>
+    <message>Adding an account needs an administrator's password.</message>
+    <icon_name>preferences-system-users</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/kirkshell/kirkshell-admin</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">adduser</annotate>
+  </action>
+</policyconfig>

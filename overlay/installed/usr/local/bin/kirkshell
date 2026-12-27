@@ -1,0 +1,11 @@
+#!/bin/sh
+# The "kirkshell" command, for the Kirkshell this session runs: the one that comes with kirki, or a
+# copy of your own (see kirk-session).
+#     kirkshell help
+ours=/usr/share/kirkshell
+dir=${KIRKSHELL_DIR:-$ours}
+[ -x "$dir/bin/kirkshell" ] || dir=$ours
+if [ "$dir" = "$ours" ] && [ "${1:-}" = version ]; then
+  exec awk -F= '{ v[$1] = $2 } END { print "Kirkshell " substr(v["commit"], 1, 7) " (" v["date"] ")" }' "$ours/version"
+fi
+exec "$dir/bin/kirkshell" "$@"

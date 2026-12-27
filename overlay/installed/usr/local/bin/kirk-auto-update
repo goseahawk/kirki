@@ -1,109 +1,149 @@
 #!/bin/bash
-# Weekly automatic updates: the Arch Linux ARM + Asahi system (pacman -Syu), then Flatpak apps. kirki releases follow
-# on their own after the pacman upgrade (kirk-update).
+# Automatic updates. A timer runs "kirk-auto-update --auto" 20 minutes after startup and every 6 hours,
+# and pacman runs it after upgrades. What it does depends on the setting (AUTO_SYSTEM_UPDATE in
+# /etc/kirk-update.conf):
+#   yes      a new kirki version is installed once it's out (with the newest packages from Arch Linux ARM),
+#            and once 7 days have passed since the last update, the packages and apps are updated anyway.
+#            Both wait until you're plugged in and not on a metered connection. An update that didn't
+#            finish is tried again once a day, and you're told once.
+#   notify   a notification when a new kirki version is ready (once per version), nothing else
+#   no       nothing
+# The update itself is kirk-update. Versions this computer went back from are left alone. A new version
+# that's ready is noted in /var/lib/kirkus/newest (empty if there's none), which the panel shows until
+# it's installed.
 #
-#   sudo kirk-auto-update on       turn weekly updates on (the default)
-#   sudo kirk-auto-update off      turn them off
-#   kirk-auto-update status        on or off, and when the system was last updated
-#   sudo kirk-auto-update now      update now, skipping the weekly and battery checks
+# The packages come straight from Arch Linux ARM, which follows Arch, and nobody has read Arch's news for you:
+# when Arch has posted news since the last update, automatic updates wait, and say so once. Updating by hand
+# (after reading it) lets them carry on. Nothing happens until the first-start setup is finished.
 #
-# A timer checks a few times a day and updates once 7 days have passed since the last full update
-# (yours or this one's). It skips, and tries again later, on battery power, on a metered connection
-# or while pacman is busy. If Arch has posted news since your last update it doesn't update; it asks
-# you to read the news and update by hand, since that's where Arch announces upgrades that need a
-# manual step. Logs: journalctl -u kirk-auto-update
+#   sudo kirk-auto-update on       update automatically (the default)
+#   sudo kirk-auto-update notify   only say when an update is ready
+#   sudo kirk-auto-update off      neither
+#   kirk-auto-update status        the setting, and when this computer was last updated
+#   sudo kirk-auto-update now      update right now (the same as: sudo kirk-update)
+#
+# System Update changes the same setting. Logs: journalctl -u kirk-auto-update
 set -uo pipefail
-CONF=/etc/kirk-update.conf
+R=${KIRK_TEST_ROOT:-}                 # tests only: a folder standing in for /
+BIN=${KIRK_TEST_BIN:-/usr/local/bin}
+CONF=$R/etc/kirk-update.conf
 TIMER=kirk-auto-update.timer
 DAYS=7
-
-AUTO_SYSTEM_UPDATE=yes
-[[ -r $CONF ]] && . "$CONF"
+LOCK=$R/run/kirkus/lock               # held while kirk-update runs
+NEWEST=$R/var/lib/kirkus/newest
 
 set_conf() {   # set_conf KEY VALUE in the config file
   touch "$CONF"
   if grep -q "^$1=" "$CONF"; then sed -i "s|^$1=.*|$1=$2|" "$CONF"
-  else printf '\n# Weekly automatic updates (pacman -Syu and Flatpak apps): yes or no\n%s=%s\n' "$1" "$2" >> "$CONF"; fi
+  else printf '\n# Automatic updates: yes, notify or no (see kirk-auto-update)\n%s=%s\n' "$1" "$2" >> "$CONF"; fi
 }
-
-# when the system was last fully upgraded, from pacman's log (epoch seconds)
-last_upgrade() {
-  local t
-  t=$(grep -a 'starting full system upgrade' /var/log/pacman.log 2>/dev/null | tail -1 | grep -o '^\[[^]]*\]' | tr -d '[]')
-  [[ -z $t ]] && t=$(head -1 /var/log/pacman.log 2>/dev/null | grep -o '^\[[^]]*\]' | tr -d '[]')
-  [[ -n $t ]] && date -d "$t" +%s 2>/dev/null || echo 0
-}
-
 need_root() { [[ $EUID -eq 0 ]] || exec sudo "$0" "$@"; }
+key() { sed -n "s/^$1=//p" <<<"$STATE"; }
 
 case ${1:-} in
-  on)
-    need_root "$@"; set_conf AUTO_SYSTEM_UPDATE yes; systemctl enable --now "$TIMER" >/dev/null 2>&1
-    echo "Automatic weekly updates are on."; exit 0 ;;
-  off)
-    need_root "$@"; set_conf AUTO_SYSTEM_UPDATE no; systemctl disable --now "$TIMER" >/dev/null 2>&1
-    echo "Automatic weekly updates are off. Update by hand with: sudo pacman -Syu"; exit 0 ;;
-  status)
-    l=$(last_upgrade)
-    echo "Automatic weekly updates: $([[ $AUTO_SYSTEM_UPDATE == yes ]] && echo on || echo off)"
-    (( l > 0 )) && echo "Last full update: $(date -d "@$l" '+%A %-d %B %Y, %H:%M')"
+  on|notify|off)
+    need_root "$@"
+    case $1 in on) v=yes ;; notify) v=notify ;; *) v=no ;; esac
+    set_conf AUTO_SYSTEM_UPDATE "$v"
+    # AUTO_UPDATE=no is the older way of saying "notify"; choosing "on" means on
+    if [[ $v == yes ]] && grep -q '^AUTO_UPDATE=no' "$CONF"; then set_conf AUTO_UPDATE yes; fi
+    if [[ $v == no ]]; then systemctl disable --now "$TIMER" >/dev/null 2>&1; rm -f "$NEWEST"
+    else systemctl enable --now "$TIMER" >/dev/null 2>&1; fi
+    case $v in
+      yes)    echo "Automatic updates are on." ;;
+      notify) echo "kirki will tell you when an update is ready. Install it in System Update, or: sudo kirk-update" ;;
+      *)      echo "Automatic updates are off. Update in System Update, or: sudo kirk-update" ;;
+    esac
     exit 0 ;;
-  now) need_root "$@"; FORCE=yes ;;
-  --auto) FORCE=no ;;
-  *) echo "usage: kirk-auto-update on|off|status|now"; exit 2 ;;
+  status)
+    STATE=$("$BIN/kirk-update" --status)
+    case $(key AUTO) in
+      yes)    echo "Automatic updates: on" ;;
+      notify) echo "Automatic updates: notifications only" ;;
+      *)      echo "Automatic updates: off" ;;
+    esac
+    l=$(key LAST_UPDATE)
+    [[ -n $l ]] && echo "Last update: $(date -d "@$l" '+%A, %B %-d, %Y, %H:%M')"
+    exit 0 ;;
+  now)
+    need_root "$@"
+    exec "$BIN/kirk-update" ;;
+  --auto) ;;
+  *) echo "usage: kirk-auto-update on|notify|off|status|now"; exit 2 ;;
 esac
 
-if [[ $FORCE == no ]]; then
-  [[ $AUTO_SYSTEM_UPDATE == yes ]] || { echo "Automatic updates are off."; exit 0; }
-  # not while the first-start setup is still open (kirk-setup)
-  [[ -e /var/lib/kirkus/setup-done ]] || { echo "First-start setup isn't finished yet; trying again later."; exit 0; }
-  last=$(last_upgrade); now=$(date +%s)
-  if (( now - last < DAYS * 86400 )); then
-    echo "Last full update was $(( (now - last) / 86400 )) days ago; nothing to do yet."; exit 0
-  fi
-  # on battery? (a laptop, and no charger is plugged in; Apple Silicon calls them macsmc-battery
-  # and macsmc-ac, so go by type rather than name)
-  if [[ $(/usr/local/bin/kirk-detect | sed -n 's/^KIRK_LAPTOP=//p') == yes ]]; then
-    plugged=no
-    for p in /sys/class/power_supply/*; do
-      [[ $(cat "$p/type" 2>/dev/null) == Mains && $(cat "$p/online" 2>/dev/null) == 1 ]] && plugged=yes
-    done
-    [[ $plugged == yes ]] || { echo "On battery; trying again later."; exit 0; }
-  fi
-  if nmcli -t -f GENERAL.METERED device show 2>/dev/null | grep -q ':yes'; then
-    echo "Metered connection; trying again later."; exit 0
-  fi
-  # Arch news since the last update means a possible manual step: leave it to the user
-  news=$(curl -fsSL --max-time 30 https://archlinux.org/feeds/news/ 2>/dev/null \
-           | grep -o '<pubDate>[^<]*' | head -1 | sed 's/<pubDate>//')
-  if [[ -z $news ]]; then echo "Couldn't reach archlinux.org; trying again later."; exit 0; fi
-  if (( $(date -d "$news" +%s 2>/dev/null || echo 0) > last )); then
-    echo "Arch has posted news since the last update ($news); not updating automatically."
-    /usr/local/bin/kirk-notify "Updates are waiting for you" \
-      "Arch Linux posted news since your last update. Read it at archlinux.org/news, then update with: sudo pacman -Syu"
-    exit 0
-  fi
+# ------------------------------------------------------------------------------------------ --auto
+# not while the first-start setup is still open (kirk-setup)
+[[ -e $R/var/lib/kirkus/setup-done ]] || { echo "First-start setup isn't finished yet; trying again later."; exit 0; }
+# An update that's running brings the new version itself (pacman starts this in the middle of one)
+if [[ -e $LOCK ]] && ! ( flock -n 9 ) 9<"$LOCK"; then echo "An update is running; looking again later."; exit 0; fi
+# A snapshot restored comes back as the computer restarts (kirk-snapshots), and would take an update with it. Started
+# from one in the boot menu, an update wouldn't be in the system that starts next either.
+if [[ -e $R/run/kirkus/restored ]]; then echo "A snapshot was restored; updating after the restart."; exit 0; fi
+if grep -q 'timeshift-btrfs/snapshots/' "$R/proc/cmdline" 2>/dev/null; then
+  echo "Started from a snapshot; updating once it's restored, or after a restart."; exit 0
+fi
+STATE=$("$BIN/kirk-update" --status)
+mode=$(key AUTO)
+[[ $mode == yes || $mode == notify ]] || { echo "Automatic updates are off."; rm -f "$NEWEST"; exit 0; }
+
+if ! newest=$("$BIN/kirk-update" --newest); then
+  # (offline, most likely: an update would only fail now, and then wait a day)
+  echo "Couldn't reach GitHub to check for a new version of kirki; trying again later."
+  exit 0
+fi
+mkdir -p "${NEWEST%/*}" && printf '%s\n' "$newest" > "$NEWEST.new" && chmod 644 "$NEWEST.new" && mv -f "$NEWEST.new" "$NEWEST"
+
+if [[ $mode == notify ]]; then
+  [[ -n $newest ]] || { echo "No new version of kirki."; exit 0; }
+  told=$R/var/lib/kirkus/notified
+  if [[ $(cat "$told" 2>/dev/null) == "$newest" ]]; then echo "Already said kirki $newest is ready."; exit 0; fi
+  "$BIN/kirk-notify" "kirki $newest is ready" "Open System Update to install it."
+  mkdir -p "${told%/*}" && echo "$newest" > "$told"
+  echo "Said kirki $newest is ready."
+  exit 0
 fi
 
-# wait for any running pacman (up to 30 minutes)
-for _ in $(seq 360); do [[ -e /var/lib/pacman/db.lck ]] || break; sleep 5; done
-[[ -e /var/lib/pacman/db.lck ]] && { echo "pacman is busy; trying again later."; exit 0; }
-
-kernel_before=$(pacman -Q linux-asahi 2>/dev/null)
-echo "== Updating the system =="
-# Arch Linux ARM's and Asahi ALARM's signing keys first, so packages signed by new keys install
-if ! { pacman -Sy --needed --noconfirm archlinuxarm-keyring asahi-alarm-keyring && pacman -Su --noconfirm; }; then
-  echo "The system update failed."
-  /usr/local/bin/kirk-notify "Automatic update didn't finish" \
-    "The weekly update stopped with an error. Run sudo pacman -Syu in Konsole to see what's wrong."
-  exit 1
+last=$(key LAST_UPDATE); last=${last:-0}; now=$(date +%s)
+if [[ -z $newest ]] && (( now - last < DAYS * 86400 )); then
+  echo "No new version of kirki, and the last update was less than a week ago; nothing to do yet."
+  exit 0
 fi
-echo "== Updating Flatpak apps =="
-command -v flatpak >/dev/null && { flatpak update -y --noninteractive || echo "Flatpak update failed."; }
-
-if [[ $(pacman -Q linux-asahi 2>/dev/null) != "$kernel_before" ]]; then
-  /usr/local/bin/kirk-notify "Updates installed" "Restart your computer to finish updating."
-else
-  /usr/local/bin/kirk-notify "Updates installed" "Your system and apps are up to date."
+# News since the last update may ask for a manual step, so leave the update to the person
+news=$(curl -fsSL --max-time 30 https://archlinux.org/feeds/news/ 2>/dev/null \
+         | grep -o '<pubDate>[^<]*' | head -1 | sed 's/<pubDate>//')
+[[ -n $news ]] || { echo "Couldn't reach archlinux.org to read Arch's news; trying again later."; exit 0; }
+posted=$(date -d "$news" +%s 2>/dev/null || echo 0)
+if (( posted > last )); then
+  echo "Arch has posted news since the last update ($news); not updating by itself."
+  told=$R/var/lib/kirkus/news-told
+  if [[ $(cat "$told" 2>/dev/null) != "$posted" ]]; then
+    "$BIN/kirk-notify" "Arch Linux has posted news" \
+      "Read it at archlinux.org/news before updating: it may ask you to do something first. Then update in System Update."
+    mkdir -p "${told%/*}" && echo "$posted" > "$told"
+  fi
+  exit 0
 fi
-echo "Done."
+# The same update didn't finish less than a day ago: try it again tomorrow rather than every few hours
+# (kirk-update has already said so once). A newer version is tried at once.
+if IFS=$'\t' read -r t action _from to _day result < <(tail -n 1 "$R/var/log/kirkus/history" 2>/dev/null) \
+   && [[ $action == update && $result == failed && $to == "${newest:-$(key VERSION)}" && $t =~ ^[0-9]+$ ]] \
+   && (( now - t < 86400 )); then
+  echo "The update to kirki $to didn't finish less than a day ago; trying again tomorrow."
+  exit 0
+fi
+# on battery? (a laptop, and no charger is plugged in; Apple Silicon calls them macsmc-battery and macsmc-ac, so
+# go by type rather than name)
+if [[ $(KIRK_SYS=$R/sys sh "$BIN/kirk-detect" | sed -n 's/^KIRK_LAPTOP=//p') == yes ]]; then
+  plugged=no
+  for p in "$R"/sys/class/power_supply/*; do
+    [[ $(cat "$p/type" 2>/dev/null) == Mains && $(cat "$p/online" 2>/dev/null) == 1 ]] && plugged=yes
+  done
+  [[ $plugged == yes ]] || { echo "On battery; trying again later."; exit 0; }
+fi
+if nmcli -t -f GENERAL.METERED device show 2>/dev/null | grep -q ':yes'; then
+  echo "Metered connection; trying again later."; exit 0
+fi
+
+if [[ -n $newest ]]; then echo "kirki $newest is out; updating."; else echo "A week since the last update; updating."; fi
+KIRK_AUTO=yes exec "$BIN/kirk-update"

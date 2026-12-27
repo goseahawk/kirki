@@ -21,7 +21,15 @@ terminal-font: "Unifont Regular 16"
   item_spacing = 4
   icon_width = 0
   icon_height = 0
-  scrollbar = false
+  scrollbar = true
+  scrollbar_frame = "scrollbar_frame_*.png"
+  scrollbar_thumb = "scrollbar_thumb_*.png"
+  scrollbar_width = 6
+  scrollbar_slice = "center"
+  scrollbar_left_pad = 14
+  scrollbar_right_pad = 0
+  scrollbar_top_pad = 12
+  scrollbar_bottom_pad = 12
 }
 
 + label {

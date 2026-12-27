@@ -1,0 +1,42 @@
+#!/bin/bash
+# The firewall (ufw) on or off: for the Firewall page in Kirkshell Settings, which runs this with pkexec
+# (org.kirkus.firewall.policy), and for the command line. On, other computers can't connect to this one, except
+# phones with KDE Connect (as kirk-firewall-setup first set it up); off, they can. It stays that way after a
+# restart. The page reads whether it's on from /etc/ufw/ufw.conf itself (ENABLED), which everyone can read.
+#
+#   sudo kirk-firewall on|off
+#   kirk-firewall status          on, off, or missing (ufw isn't installed)
+#
+# Tests: KIRK_TEST_ROOT (a folder standing in for /), KIRK_TEST_BIN (where ufw, systemctl and
+# kirk-firewall-setup are).
+set -uo pipefail
+R=${KIRK_TEST_ROOT:-}
+BIN=${KIRK_TEST_BIN:-/usr/local/bin}
+if [[ -n ${KIRK_TEST_BIN:-} ]]; then PATH=$KIRK_TEST_BIN:$PATH; fi
+
+status() {
+  if [[ ! -f $R/etc/ufw/ufw.conf ]]; then echo missing
+  elif grep -qsx 'ENABLED=yes' "$R/etc/ufw/ufw.conf"; then echo on
+  else echo off; fi
+}
+
+case ${1:-} in
+  status) status ;;
+  on | off)
+    [[ $EUID -eq 0 || -n $R ]] || { echo "Run it as root: sudo kirk-firewall $1" >&2; exit 1; }
+    command -v ufw >/dev/null && [[ $(status) != missing ]] \
+      || { echo "The firewall (ufw) isn't installed on this computer." >&2; exit 1; }
+    if [[ $1 == off ]]; then
+      ufw disable >/dev/null || { echo "The firewall couldn't be turned off." >&2; exit 1; }
+    elif [[ ! -e $R/var/lib/kirk-firewall-setup ]]; then
+      # never set up (ufw came later): kirki's rules first, which turns it on
+      "$BIN/kirk-firewall-setup" >/dev/null
+      [[ -e $R/var/lib/kirk-firewall-setup ]] || { echo "The firewall couldn't be set up." >&2; exit 1; }
+    else
+      ufw --force enable >/dev/null || { echo "The firewall couldn't be turned on." >&2; exit 1; }
+      systemctl enable ufw.service >/dev/null 2>&1 || true
+    fi
+    [[ $(status) == "$1" ]] || { echo "The firewall is still $(status)." >&2; exit 1; }
+    ;;
+  *) echo "usage: kirk-firewall on|off|status" >&2; exit 2 ;;
+esac

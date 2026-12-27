@@ -1,0 +1,12 @@
+[Unit]
+Description=Install kirki %i (started from System Update)
+Documentation=file:///usr/local/bin/kirk-update
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kirk-update --goto %i
+# long enough for a slow connection; stopping pacman half way would leave a broken system
+TimeoutStartSec=12h
+Environment=HOME=/root

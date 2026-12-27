@@ -47,25 +47,26 @@ PKGS=(
   # Apple Silicon (as Asahi ALARM's own desktop image)
   linux-asahi asahi-meta asahi-desktop-meta asahi-scripts asahi-fwextract m1n1 uboot-asahi
   mkinitcpio grub btrfs-progs
-  # the desktop (kirkus's package set for PCs, minus the PC-only drivers)
-  base-devel git sudo nano vim man-db cronie
+  # what kirkus installs too, minus the PC-only drivers
+  base-devel git sudo nano vim man-db cronie openssh htop wget
   networkmanager wpa_supplicant
   pipewire pipewire-alsa pipewire-pulse wireplumber
-  plasma-desktop plasma-nm plasma-pa powerdevil bluedevil kscreen kwallet-pam
-  kde-gtk-config breeze-gtk sddm sddm-kcm xdg-desktop-portal-kde xdg-user-dirs
-  konsole dolphin kate ark gwenview okular spectacle
   power-profiles-daemon upower zram-generator bluez bluez-utils
-  firefox noto-fonts noto-fonts-emoji
-  kinfocenter discover flatpak kdialog xf86-input-libinput plymouth
+  firefox konsole dolphin kate ark gwenview okular discover flatpak
+  noto-fonts noto-fonts-emoji
+  kdialog kio-fuse qqc2-desktop-style python xorg-xhost
+  sddm xf86-input-libinput plymouth
   # the first-start setup
   calamares cage xorg-server-xwayland
 )
+# The desktop, Kirkshell: what it needs, from kirki's copy of it ("hyprland>=0.57", one per line)
+mapfile -t KIRKSHELL < "$SRC/overlay/installed/usr/share/kirkshell/packages"
 # Wanted, but kirki still works without them: a missing one is reported and skipped, so a package
 # that Arch Linux ARM hasn't built (yet) for aarch64 doesn't stop the build.
-OPTIONAL=(fastfetch ufw plasma-firewall timeshift grub-btrfs inotify-tools)
+OPTIONAL=(fastfetch ufw plasma-firewall plasma-systemmonitor kimageformats timeshift grub-btrfs inotify-tools)
 
 say "Installing kirki packages"
-pacman -S --needed --noconfirm "${PKGS[@]}"
+pacman -S --needed --noconfirm "${PKGS[@]}" "${KIRKSHELL[@]}"
 MISSING=()
 for p in "${OPTIONAL[@]}"; do
   pacman -S --needed --noconfirm "$p" || MISSING+=("$p")
@@ -133,13 +134,26 @@ echo kirki > /etc/hostname
 
 # ------------------------------------------------------------------------------------- kirki
 say "kirki files"
-# File by file, owned by root: programs (usr/local/bin, etc/grub.d) 755, everything else 644. The
-# same rule as apply-to-installed.sh, so an update installs exactly what a fresh image has.
-(cd "$SRC/overlay/installed" && find . -type f -printf '%P\0') |
+# File by file, owned by root: programs 755, everything else 644. The same rule as apply-to-installed.sh,
+# so an update installs exactly what a fresh image has.
+(cd "$SRC/overlay/installed" && find . -path ./usr/share/kirkshell -prune -o \( -type f -o -type l \) -printf '%P\0') |
   while IFS= read -r -d '' rel; do
-    case $rel in usr/local/bin/*|etc/grub.d/*) mode=755 ;; *) mode=644 ;; esac
+    if [[ -L $SRC/overlay/installed/$rel ]]; then      # (System Update's links to Kirkshell's parts)
+      mkdir -p "$(dirname "/$rel")"
+      ln -sfnT "$(readlink "$SRC/overlay/installed/$rel")" "/$rel"
+      continue
+    fi
+    case $rel in
+      usr/local/bin/*|usr/local/lib/*|usr/lib/systemd/system-sleep/*|etc/grub.d/*) mode=755 ;;
+      etc/NetworkManager/dispatcher.d/*) mode=755 ;;
+      *) mode=644 ;;
+    esac
     install -D -o root -g root -m "$mode" "$SRC/overlay/installed/$rel" "/$rel"
   done
+# (Kirkshell keeps its own permissions: some of its files are programs)
+cp -r "$SRC/overlay/installed/usr/share/kirkshell" /usr/share/
+chown -R root:root /usr/share/kirkshell
+chmod -R u=rwX,go=rX /usr/share/kirkshell
 cat > /etc/kirk-release <<EOF
 VERSION=$VERSION
 INSTALL_DATE=$(date -I)
@@ -149,14 +163,47 @@ INSTALL_ENGINE=image
 HW_APPLE_SILICON=yes
 SOURCE=release $VERSION
 EOF
+# The update history System Update shows (format: see kirk-update). /var/log, so restoring a snapshot
+# doesn't rewind it.
+mkdir -p /var/log/kirkus
+printf '%s\tinstall\t-\t%s\tarch\tok\n' "$(date +%s)" "$VERSION" >> /var/log/kirkus/history
 echo '%wheel ALL=(ALL:ALL) ALL' > /etc/sudoers.d/10-wheel
 chmod 440 /etc/sudoers.d/10-wheel
 /usr/local/bin/kirk-branding
 /usr/local/bin/kirk-install-fonts
-/usr/local/bin/kirk-login-theme kirkus
 flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo ||
   echo "WARNING: couldn't add Flathub; kirk-update adds it later."
 for d in hicolor kirkus kirkus-light; do gtk-update-icon-cache -q -t -f "/usr/share/icons/$d" 2>/dev/null || true; done
+
+# Window title bars and older apps' tray icons: small programs that only fit the Hyprland they're made for.
+# Made here, so the first login has them; if that doesn't work, or once Hyprland is updated, Kirkshell makes
+# its own on the Mac (kirk-session).
+say "Kirkshell's title bars and tray icons"
+make_parts() (
+  set -e
+  built=/usr/lib/kirkus/kirkshell home=/var/tmp/kirk-parts
+  state=$home/.local/state/kirkshell
+  useradd -m -d "$home" kirkparts
+  part() { timeout 1800 runuser -u kirkparts -- env -C "$home" HOME="$home" LANG=C.UTF-8 "$@"; }
+  part /usr/share/kirkshell/bin/kirkshell-titlebars build
+  part /usr/share/kirkshell/bin/kirkshell-xembed-tray build
+  source_id=$(sed -n 's/^source //p' "$state/plugins/minimize.version")
+  mkdir -p "$built/plugins" "$built/xembed-tray"
+  install -m644 "$state"/plugins/{hyprbars.so,hyprbars.version,"minimize-$source_id.so",minimize.version} "$built/plugins/"
+  install -m644 "$state/xembed-tray/version" "$built/xembed-tray/"
+  install -m755 "$state/xembed-tray/kirkshell-xembed-tray" "$built/xembed-tray/"
+  # the title bars are one of Hyprland's own plugins (BSD licence)
+  license=$home/.cache/kirkshell/hyprland-plugins/LICENSE
+  if [[ -f $license ]]; then install -Dm644 "$license" /usr/share/licenses/hyprland-plugins/LICENSE; fi
+)
+# (not in an "if": that would turn off "set -e" inside)
+set +e; make_parts; parts=$?; set -e
+if ((parts)); then
+  rm -rf /usr/lib/kirkus/kirkshell
+  echo "WARNING: couldn't make them; Kirkshell makes them at the first login instead."
+fi
+userdel -r kirkparts 2>/dev/null || true
+rm -rf /var/tmp/kirk-parts
 
 if command -v timeshift >/dev/null; then
   mkdir -p /etc/timeshift
@@ -218,11 +265,13 @@ set_var GRUB_THEME '"/boot/grub/themes/kirkus/theme.txt"' $G
 set_var GRUB_TERMINAL_OUTPUT gfxterm $G
 set_var GRUB_GFXMODE auto $G
 set_var GRUB_GFXPAYLOAD_LINUX keep $G
+set_var GRUB_DISABLE_BOOTNEXT true $G      # no "(EFI BootNext)" entries for the firmware's boot options
 sed -i -E '/^GRUB_CMDLINE_LINUX_DEFAULT=/{/splash/!s/"$/ splash"/}' $G
 if [[ -d /etc/default/grub-btrfs || -f /usr/bin/grub-btrfsd ]]; then
   mkdir -p /etc/default/grub-btrfs
   touch /etc/default/grub-btrfs/config
   set_var GRUB_BTRFS_SUBMENUNAME "\"$BRAND snapshots\"" /etc/default/grub-btrfs/config
+  set_var GRUB_BTRFS_TITLE_FORMAT '("date" "description")' /etc/default/grub-btrfs/config
 fi
 /usr/local/bin/kirk-grub-theme-font || true
 # grub.cfg itself is written by build.sh, once the image is mounted where GRUB will find it

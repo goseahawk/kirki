@@ -1,11 +1,13 @@
 #!/bin/sh
-# Opens a login screen theme in a window, so you can see it without logging out.
-# In this preview, logging in and the power buttons do nothing.
-#     kirk-login-preview              # kirkus
-#     kirk-login-preview breeze
-T=/usr/share/sddm/themes/${1:-kirkus}
-[ -d "$T" ] || { echo "No such theme: $T"; exit 1; }
+# Opens a login screen in a window, so you can see it without logging out: the one you have, or another.
+# In this preview, logging in and the power buttons do nothing. (Kirkshell's fills the screen: Esc closes it.)
+#     kirk-login-preview
+#     kirk-login-preview kirkus
+NAME=${1-$(cat /etc/sddm.conf.d/*.conf 2>/dev/null | sed -n 's/^Current=//p' | tail -n 1)}
+T=/usr/share/sddm/themes/$NAME
+[ -d "$T" ] || { echo "No such login screen: $NAME"; exit 1; }
+if [ -n "$NAME" ]; then set -- --theme "$T"; else set --; fi
 for g in sddm-greeter-qt6 sddm-greeter; do
-  if command -v "$g" >/dev/null 2>&1; then exec "$g" --test-mode --theme "$T"; fi
+  if command -v "$g" >/dev/null 2>&1; then exec "$g" --test-mode "$@"; fi
 done
-echo "No SDDM greeter found."; exit 1
+echo "SDDM, which shows the login screen, isn't installed."; exit 1

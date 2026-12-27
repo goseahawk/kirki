@@ -1,149 +1,129 @@
-# kirki
+<h1 align="center">kirki</h1>
 
-**kirki is a simple, easy-to-use Arch Linux system for Apple Silicon Macs** (M1 and M2). You get a
-complete, good-looking KDE Plasma desktop (the same one as its sister system for PCs,
-[kirkus](https://github.com/goseahawk/kirkus)), installed next to macOS, with the Mac's hardware support from [Asahi Linux](https://asahilinux.org/) as
-packaged for Arch by [Asahi ALARM](https://asahi-alarm.org/).
+<p align="center">
+  An operating system for Kirk, by Kirk, for Macs with Apple silicon.<br>
+  It installs next to macOS, and keeps itself up to date.
+</p>
 
-- **Easy to install.** One command in macOS's Terminal. macOS stays, and you pick which one to start.
-- **Your Mac just works.** Wi-Fi, graphics, sound, keyboard backlight, the Touch Bar and battery
-  are set up by Asahi Linux.
-- **Mistakes can be undone.** Snapshots are taken before risky updates, and you can start your Mac
-  from one right from the boot menu.
-- **Updates take care of themselves.** Every week kirki updates the system, your apps and itself.
+<p align="center">
+  <a href="#install"><b>Install</b></a> &nbsp;·&nbsp;
+  <a href="#what-you-get"><b>What you get</b></a> &nbsp;·&nbsp;
+  <a href="docs/using.md"><b>Using it</b></a> &nbsp;·&nbsp;
+  <a href="UPDATING.md"><b>Updates</b></a> &nbsp;·&nbsp;
+  <a href="docs/help.md"><b>Help</b></a>
+</p>
 
-It's still Arch underneath (Arch Linux ARM, to be exact), so nothing is hidden or locked down: pacman
-and the [Arch wiki](https://wiki.archlinux.org/) work as usual whenever you want to go further.
+kirki is [kirkus](https://github.com/goseahawk/kirkus) for Macs with an M1 or M2 chip: a computer set up the way
+Kirk likes it. If you like it too, it's yours to use. Its desktop is
+[Kirkshell](https://github.com/goseahawk/Kirkshell), with KDE's apps. Underneath is Arch Linux ARM, with the Mac
+support of [Asahi Linux](https://asahilinux.org), so nothing is hidden or locked down if you want to dig in.
 
-Website: **[goseahawk.github.io/kirki](https://goseahawk.github.io/kirki/)**
+kirki is a project of its own, not affiliated with or endorsed by Arch Linux, Arch Linux ARM, Asahi Linux, Asahi
+ALARM or Apple.
 
-kirki is an independent project. It is not affiliated with or endorsed by Arch Linux, Arch Linux
-ARM, Asahi Linux, Asahi ALARM or Apple.
+## What you get
 
-## What you need
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/pictures/quick-settings.webp" alt="Quick Settings: buttons for Wi-Fi, Bluetooth, Do Not Disturb and Dark Mode, and sliders for volume and brightness"><br>
+      <b>Quick Settings.</b> Wi-Fi, Bluetooth, sound, brightness and dark mode, one click away.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/pictures/light-mode.webp" alt="The desktop in light mode, with blue folders and buttons"><br>
+      <b>Light or dark, in the color you like.</b> Your apps, folders and window buttons follow.
+    </td>
+  </tr>
+</table>
 
-- A Mac with **M1 or M2** (MacBook Air, MacBook Pro, Mac mini, iMac, Mac Studio or Mac Pro). Macs
-  with M3 or later can't run Linux yet. For PCs and Intel Macs, use
-  [kirkus](https://github.com/goseahawk/kirkus).
-- **macOS 13.5 or later**, fully updated, and your Mac's administrator password.
-- At least **25 GB of free space** in macOS: about 2 GB while kirki downloads, and 20 GB or more
-  for kirki itself. You choose how much to give it.
-- An **internet connection**, ideally a cable or fast Wi-Fi. The download is about 2 GB.
-- **A backup of your Mac.** The installer is careful with macOS, but it does change how the disk is
-  divided up. Use Time Machine first.
+- **Easy to install.** One command in macOS's Terminal. macOS stays, and you choose which one to start.
+- **Your Mac's hardware is set up for you.** Wi-Fi, graphics, sound, the keyboard and the battery work with
+  Asahi Linux's support for them.
+- **Updates that take care of themselves.** New versions of kirki, system software and your apps install when
+  you're plugged in.
+- **A way back.** Snapshots of your system are taken every day, every week and before every update. If an update
+  breaks something, start from one.
+- **A launcher that starts with search.** Find apps, files and settings, do sums, or open a web address.
+- **Everyday apps are there:** Firefox, a file manager, a text editor, and apps for photos and documents.
+  Discover has more.
+- **A desktop with everything in its place.** Windows float and snap, the panel has your apps and the clock,
+  and one app has all the settings, updates and snapshots included.
+  [Kirkshell's page](https://github.com/goseahawk/Kirkshell#readme) shows the rest.
+- **A firewall is on from the start.** It keeps other computers out, without getting in the way of anything
+  you do.
 
-## 1. Install
+## Install
 
-1. In macOS, open **Terminal** (Applications → Utilities), paste this and press Return:
+You need a Mac with an **M1 or M2** chip, **macOS 13.5 or later**, and 25 GB of free space. Macs with M3 or later
+don't work yet. For PCs and Intel Macs, there's [kirkus](https://github.com/goseahawk/kirkus).
 
-       curl -fsSL https://github.com/goseahawk/kirki/releases/latest/download/install.sh | sh
+1. **Back up your Mac**, with Time Machine for example.
+2. **Open Terminal** in macOS, paste this and press Return:
 
-   It downloads kirki and checks it, then starts the **Asahi Linux installer**. Enter your Mac
-   password when asked.
-2. **Follow the installer's instructions exactly.** It asks:
-   - which system to install: choose **kirki**
-   - how much space to give kirki (it shrinks macOS to make room; macOS and your files stay)
-   - a name for kirki in the Mac's startup list: **kirki** is fine
-3. At the end it asks you to **shut down** the Mac and finish setting it up from the startup screen.
-   Read those steps through before you shut down: wait 15 seconds after the Mac is off, then **press
-   and hold the power button** until "Loading startup options" appears, choose **kirki**, and follow
-   what's on screen (it asks for your Mac password once more).
+   ```bash
+   curl -fsSL https://github.com/goseahawk/kirki/releases/latest/download/install.sh | sh
+   ```
 
-## 2. Starting kirki for the first time
+3. **Choose kirki** in the installer, and how much space to give it. Then follow its instructions exactly.
+4. **Set it up.** The first time kirki starts, it asks for your language, keyboard, name and password.
 
-A setup window opens. It asks, one page at a time:
+Read the [install guide](docs/install.md) first: it goes through every step, starting the Mac from the startup
+screen included.
 
-- your **language** and **time zone** (suggested for you when you're online)
-- your **keyboard** (picked to match your Mac's keyboard)
-- **your name, username and password**, and a name for the computer
+## Keyboard shortcuts
 
-Click **Done** at the end and the login screen appears. Log in with the password you chose.
+Meta is the Command key (the Windows key on other keyboards).
 
-## 3. Choosing macOS or kirki
+| Shortcut | Does |
+| --- | --- |
+| Meta | Application launcher |
+| Meta+E, Ctrl+Alt+T | File manager, terminal |
+| Alt+Tab | Switch windows |
+| Meta+W | See all windows side by side |
+| Meta+arrow keys | Snap the window to a half or a quarter of the screen |
+| Meta+Q | Close the window |
+| Meta+V | Clipboard history |
+| Meta+L | Lock the screen |
+| Print | Screenshot of an area |
 
-- **To choose each time:** press and hold the power button when you turn the Mac on, then pick
-  **kirki** or **Macintosh HD**.
-- **To change which one starts by itself:** in kirki, open **Startup Disk** from the app menu; in
-  macOS, System Settings → General → **Startup Disk**.
-- **The boot menu is hidden.** To see it (for example to start from a snapshot), tap **Esc** while the
-  kirki logo is on screen at power-on.
+[All the shortcuts](https://github.com/goseahawk/Kirkshell/blob/HEAD/docs/using.md#keyboard-shortcuts) are in
+Kirkshell's guide.
 
-## 4. First steps
+## Guide
 
-- **Wi-Fi:** click the network icon in the panel and pick your network.
-- **Apps:** install apps from **Discover**, in the app menu. Most apps on Flathub run on Apple
-  Silicon; a few are only made for Intel and AMD computers.
-- **Light or dark:** kirki starts dark. For the light version, open System Settings → **Global
-  Theme** and choose **kirki Light**, or turn on **Switch to Dark Mode at Night** to have both.
-- **Firewall:** on from the start. It blocks other computers from connecting in, without getting in
-  the way of anything you do. Change it in System Settings → **Firewall**.
-- **Your Mac's details:** System Settings → **About this System** shows the model, battery health,
-  storage and when kirki was installed.
+- [Installing kirki](docs/install.md): what you need, every step, and choosing between macOS and kirki
+- [Using kirki](docs/using.md): your first steps, apps, the look, the touchpad and snapshots
+- [Updates](UPDATING.md): how they work, and what to do if one breaks something
+- [If something goes wrong](docs/help.md): what to do, and how to report it
 
-## Updates
+## Credits
 
-kirki updates itself once a week: the system (including the Mac support from Asahi), your Flatpak
-apps and kirki itself. It waits until you're plugged in and not on a metered connection, and a
-notification tells you when it's done and whether to restart.
+**The icons of apps, files and folders are
+[Conflux](https://github.com/MoshiurRahmanAdib/Conflux-Icon-Theme), by
+[MoshiurRahmanAdib](https://github.com/MoshiurRahmanAdib)**, under the
+[GNU GPL 3.0](https://github.com/MoshiurRahmanAdib/Conflux-Icon-Theme/blob/main/LICENSE). They aren't part of
+kirki: your computer downloads them from their author's page. Kirkshell changes a few things in its copy,
+which its author has no part in, and [says which](https://github.com/goseahawk/Kirkshell#credits).
 
-- **To turn this off:** System Settings → **System Update**.
-- **To update Flatpak apps right now:** System Settings → **Flatpak Update**, or Discover → Updates.
-- **To update the system right now:** open Konsole and run `sudo pacman -Syu`.
+kirki is also made of:
 
-If Arch announces something that needs your attention, kirki doesn't update on its own. A
-notification asks you to read the news at [archlinux.org/news](https://archlinux.org/news/) and then
-run `sudo pacman -Syu` yourself.
-
-See [UPDATING.md](UPDATING.md) for the details.
-
-## Undoing a bad update
-
-kirki keeps **snapshots** of the system: one right after setup, daily and weekly ones, and one just
-before any important update. They cover the system, not your personal files in your home folder (you
-can add those in Timeshift → Settings → Users).
-
-If something stops working after an update:
-
-1. Restart, and tap **Esc** while the kirki logo is on screen to show the boot menu.
-2. Choose the **snapshots** entry, then the snapshot from just before the update. Your Mac starts as
-   it was then. Changes you make while it's running are temporary.
-3. If everything works, open the **Timeshift** app, select that snapshot and click **Restore** to
-   make it permanent. Then restart.
-
-Snapshots are stored on the same disk, so they protect against a bad update, not a broken disk. Keep
-real backups of your files.
-
-## Troubleshooting
-
-**The install command says GitHub can't be reached.** Check your internet connection. Some networks
-block GitHub; try another network.
-
-**The download stopped.** Run the same command again. It carries on where it left off.
-
-**The setup window didn't finish, or closed.** Restart the Mac (hold the power button until it turns
-off, then start kirki again). Setup opens again until it's been completed.
-
-**The desktop doesn't look like kirki.** Open System Settings → **Global Theme**, choose **kirki**
-and click Apply. If it still looks wrong, run `kirk-theme-check` in Konsole and
-[open an issue](https://github.com/goseahawk/kirki/issues) with what it shows.
-
-**The login screen is blank.** Press Control+Option+F2 (hold Fn too if F2 changes the brightness), log in with your
-username and password, and run `sudo kirk-login-theme breeze` and then `sudo systemctl restart sddm`.
-That switches to KDE's standard login screen.
-
-**I want to see what's happening while it starts.** Press Esc while the kirki logo is on screen.
-
-**Something about the hardware doesn't work** (sound, the camera, sleep, an external display). Check
-Asahi Linux's [feature support](https://asahilinux.org/docs/platform/feature-support/overview/)
-list first: not everything works on every Mac yet. Then
-[open an issue](https://github.com/goseahawk/kirki/issues) with the output of `kirk-detect --summary`.
-
-**I want to remove kirki.** Asahi Linux's documentation explains how to remove a Linux install and
-give the space back to macOS.
+- [Arch Linux ARM](https://archlinuxarm.org): the system and its software.
+- [Asahi Linux](https://asahilinux.org) and [Asahi ALARM](https://asahi-alarm.org): everything that makes Linux
+  run on these Macs, and the installer.
+- [kirkus](https://github.com/goseahawk/kirkus): what kirki is made from.
+- [Kirkshell](https://github.com/goseahawk/Kirkshell): the desktop, built on
+  [Hyprland](https://hypr.land) and [Quickshell](https://quickshell.org), with line icons from
+  [Lucide](https://lucide.dev).
+- [KDE](https://kde.org): the apps, and the Breeze icons in them.
+- [Calamares](https://calamares.io): the setup window.
+- [Timeshift](https://github.com/linuxmint/timeshift) and
+  [grub-btrfs](https://github.com/Antynea/grub-btrfs): the snapshots, and starting from one.
+- [Google Sans](https://fonts.google.com/specimen/Google+Sans) and
+  [DM Sans](https://fonts.google.com/specimen/DM+Sans), under the SIL Open Font License: the fonts.
 
 ## Building the image yourself
 
-Most people should just use the install command above. To build your own image, for example with
+Most people should just use the install command above. To build your own, for example with
 your own changes:
 
 - **On ARM Linux** (including Asahi on a Mac): `sudo ./build.sh`.
@@ -156,8 +136,12 @@ own build.
 
 ## License
 
-The code is under the MIT License (see `LICENSE`). The kirki logo and the files in `branding/` are
-**not** covered by it; they may not be reused without permission. Parts of the macOS install script
-and the first-start setup are based on Asahi ALARM's installer bootstrap and Calamares setup (MIT
-License). Arch Linux, Arch Linux ARM and Asahi Linux are trademarks of their respective owners;
-Apple, Mac and macOS are trademarks of Apple Inc.
+kirki's code is under the [MIT License](LICENSE): you may use it, change it and share it. Parts of the install
+script and the first-start setup are based on Asahi ALARM's (also MIT). These aren't part of that:
+
+- The kirki bird and logo, also on the wallpaper and in the pictures above, and the files in `branding/`.
+  They may not be reused without permission.
+- The software, icons and fonts that kirki installs, each under its own license (see [Credits](#credits)).
+
+Arch Linux, Arch Linux ARM and Asahi Linux are trademarks of their owners. Apple, Mac and macOS are trademarks of
+Apple Inc.

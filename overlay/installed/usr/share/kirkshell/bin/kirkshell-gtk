@@ -1,0 +1,97 @@
+#!/bin/bash
+# Kirkshell's look for GTK and GNOME-style apps (colors and window buttons),
+# on while Kirkshell runs. Plasma and GNOME give these apps a look of their
+# own, so it goes off again when the session ends.
+#
+#   kirkshell-gtk on|off
+#
+# Run by kirkshell-gtk.service as the session starts and ends, and by the
+# shell (quickshell/services/AppStyles.qml), which writes what the apps read:
+# kirkshell.css in ~/.config/gtk-3.0 and gtk-4.0.
+
+CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
+# Apps read gtk.css, in the same folder: this goes in front of the rest of it,
+# so that styles of your own win
+IMPORT="@import 'kirkshell.css';"
+# Close, minimize and maximize on the right, as on Kirkshell's title bars
+BUTTONS=:minimize,maximize,close
+# In the place of KDE's window buttons
+EMPTY="/* Kirkshell's window buttons are in kirkshell.css */"
+
+# The service and the shell may run this at the same moment: one by one
+if [ -d "${XDG_RUNTIME_DIR:-}" ]; then
+    exec 9>"$XDG_RUNTIME_DIR/kirkshell-gtk.lock"
+    flock -w 5 9
+fi
+
+# has LINE FILE: is there a line like this? (This script runs a few times as the
+# session starts, so what it only looks at, it reads without starting programs.)
+has() {
+    local line
+    [ -r "$2" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ "$line" != "$1" ] || return 0
+    done <"$2"
+    return 1
+}
+
+# What comes in is written next to the file, then put in its place
+put() { cat >"$1.kirkshell" && mv -f "$1.kirkshell" "$1"; }
+
+# (a gtk.css that is a link belongs to something else: leave it alone)
+use() {
+    [ -L "$1" ] && return
+    has "$IMPORT" "$1" || { echo "$IMPORT"; cat "$1" 2>/dev/null; } | put "$1"
+}
+
+leave() {
+    [ -L "$1" ] && return
+    if has "$IMPORT" "$1"; then grep -vxF -- "$IMPORT" "$1" | put "$1"; fi
+}
+
+# The GTK 3 styles are made for KDE's Breeze theme, which GTK apps have unless
+# you picked another
+breeze() {
+    has gtk-theme-name=Breeze "$CONFIG/gtk-3.0/settings.ini" ||
+        has gtk-theme-name=Breeze-Dark "$CONFIG/gtk-3.0/settings.ini"
+}
+
+# KDE's helper for GTK apps (kded) gives them pictures of the window buttons
+# Plasma has, and an app icon on the left. Open apps look at that file when it
+# changes. (As Plasma starts, the helper writes both again.)
+no_kde_buttons() {
+    local file=$1/window_decorations.css ini=$1/settings.ini
+    if [ -e "$file" ] && ! has "$EMPTY" "$file"; then echo "$EMPTY" | put "$file"; fi
+    if ! has "gtk-decoration-layout=$BUTTONS" "$ini" && grep -qs '^gtk-decoration-layout=' "$ini"; then
+        kwriteconfig6 --file "$ini" --group Settings --key gtk-decoration-layout "$BUTTONS"
+    fi
+}
+
+case ${1:-} in
+    on)
+        for version in 3.0 4.0; do
+            dir=$CONFIG/gtk-$version
+            no_kde_buttons "$dir"
+            if [ ! -e "$dir/kirkshell.css" ]; then
+                continue
+            elif [ "$version" = 4.0 ] || breeze; then
+                use "$dir/gtk.css"
+            else
+                leave "$dir/gtk.css"
+            fi
+        done
+        # (most apps read this one)
+        key=(org.gnome.desktop.wm.preferences button-layout)
+        case $(gsettings get "${key[@]}" 2>/dev/null) in
+            "" | "'$BUTTONS'") ;;
+            *) gsettings set "${key[@]}" "$BUTTONS" ;;
+        esac
+        ;;
+    off)
+        for version in 3.0 4.0; do leave "$CONFIG/gtk-$version/gtk.css"; done
+        ;;
+    *)
+        sed -n '2,/^$/p' "$0" | sed '/^$/d;s/^# \{0,1\}//'
+        exit 2
+        ;;
+esac

@@ -1,26 +1,39 @@
 #!/bin/sh
-# Switch the login screen theme. Takes effect the next time the login screen appears.
-#     sudo kirk-login-theme              # kirkus
-#     sudo kirk-login-theme breeze       # KDE's default
+# Switch the login screen. Takes effect the next time it appears.
+#     sudo kirk-login-theme              # Kirkshell's, which looks like the lock screen
+#     sudo kirk-login-theme kirkus       # kirki's own
+#     sudo kirk-login-theme plain        # the one built into the login screen, which always works
+# Kirkshell Settings → Appearance → "Match the lock screen" turns the first one on and off too.
 set -e
-NAME=${1:-kirkus}
 [ "$(id -u)" -eq 0 ] || exec sudo "$0" "$@"
-if [ ! -d "/usr/share/sddm/themes/$NAME" ]; then
-  echo "No login theme called '$NAME'. Installed:"; ls /usr/share/sddm/themes; exit 1
+THEMES=/usr/share/sddm/themes CONF=/etc/sddm.conf.d
+NAME=${1:-kirkshell}
+if [ $# = 0 ] && [ ! -d "$THEMES/kirkshell" ]; then NAME=kirkus; fi
+if [ "$NAME" != plain ] && [ ! -d "$THEMES/$NAME" ]; then
+  echo "No login screen called '$NAME'. Installed:"; ls "$THEMES"; exit 1
 fi
-mkdir -p /etc/sddm.conf.d
-printf '[Theme]\nCurrent=%s\n' "$NAME" > /etc/sddm.conf.d/00-kirkus.conf
-# System Settings saves its choice in kde_settings.conf, which SDDM reads after ours. Keep it in
-# step, so the settings page shows the right theme and the two never disagree.
-K=/etc/sddm.conf.d/kde_settings.conf
-if [ -f "$K" ]; then
-  awk -v name="$NAME" '
-    /^\[/ { if (intheme && !done) { print "Current=" name; done = 1 }; intheme = ($0 == "[Theme]") }
-    intheme && /^Current=/ { if (!done) { print "Current=" name; done = 1 }; next }
-    { print }
-    END {
-      if (intheme && !done) { print "Current=" name; done = 1 }
-      if (!done) { print ""; print "[Theme]"; print "Current=" name }
-    }' "$K" > "$K.new" && mv "$K.new" "$K"
+mkdir -p "$CONF"
+# Kirkshell's is turned on in a file of its own, which SDDM reads after the others: a file without a theme in
+# it turns it off.
+SWITCH=$CONF/zz-kirkshell-theme.conf
+if [ "$NAME" = kirkshell ]; then
+  printf '[Theme]\nCurrent=kirkshell\n' > "$SWITCH"
+else
+  echo "# Kirkshell's login screen is turned off (kirk-login-theme)." > "$SWITCH"
+  [ "$NAME" = plain ] && CURRENT="" || CURRENT=$NAME      # SDDM uses its own when none is named
+  printf '[Theme]\nCurrent=%s\n' "$CURRENT" > "$CONF/00-kirkus.conf"
+  # Plasma's System Settings saves its choice in kde_settings.conf, which SDDM reads after ours. Where
+  # there's one, keep it in step, so the two never disagree.
+  K=$CONF/kde_settings.conf
+  if [ -f "$K" ]; then
+    awk -v name="$CURRENT" '
+      /^\[/ { if (intheme && !done) { print "Current=" name; done = 1 }; intheme = ($0 == "[Theme]") }
+      intheme && /^Current=/ { if (!done) { print "Current=" name; done = 1 }; next }
+      { print }
+      END {
+        if (intheme && !done) { print "Current=" name; done = 1 }
+        if (!done) { print ""; print "[Theme]"; print "Current=" name }
+      }' "$K" > "$K.new" && mv "$K.new" "$K"
+  fi
 fi
-echo "Login screen theme: $NAME"
+echo "Login screen: $NAME"

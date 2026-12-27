@@ -1,11 +1,11 @@
-# After pacman upgrades anything, check for a newer kirki release. The check runs as a background
-# service because it has to wait for pacman to finish first. Turn it off in /etc/kirk-update.conf.
+# After pacman upgrades anything, run the automatic update check (kirk-auto-update --auto) in the
+# background: it waits for pacman to finish first. Turn automatic updates off in System Update.
 [Trigger]
 Operation = Upgrade
 Type = Package
 Target = *
 
 [Action]
-Description = Checking for a new kirki release in the background (journalctl -u kirk-update)...
+Description = Checking for a new kirki version in the background (journalctl -u kirk-update)...
 When = PostTransaction
 Exec = /bin/sh -c 'systemctl start --no-block kirk-update.service >/dev/null 2>&1 || true'

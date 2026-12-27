@@ -1,0 +1,48 @@
+#!/bin/bash
+# kirkshell-login-theme FOLDER: puts Kirkshell's login screen together in
+# FOLDER (a new or empty one), as a theme for SDDM. install.sh copies it to
+# /usr/share/sddm/themes/kirkshell.
+#
+# SDDM shows it as its own user, before anyone is logged in, and can't look
+# into home folders. So it gets copies of the files the lock screen is drawn
+# with, and of the fonts and the Kirkus bird this account has (or else the
+# ones the installed one has: another account may have them).
+
+KIRKSHELL_DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}
+INSTALLED=/usr/share/sddm/themes/kirkshell
+
+out=${1:-}
+if [ -z "$out" ] || [ -n "$(ls -A "$out" 2>/dev/null)" ]; then
+    echo "Usage: kirkshell-login-theme FOLDER (a new or empty one)" >&2
+    exit 2
+fi
+
+common=$KIRKSHELL_DIR/quickshell/common
+mkdir -p "$out/fonts" &&
+    cp "$KIRKSHELL_DIR"/share/sddm/* "$out/" &&
+    cp "$common/SignIn.qml" "$common/LineIcon.qml" "$common/lineicons.js" "$common/signin.js" "$common/contrast.js" "$out/" || exit 1
+
+# font NAME FILE: copy a font, with its license next to it
+font() {
+    if [ -s "$2" ]; then
+        cp "$2" "$out/fonts/$1.ttf"
+        if [ -s "${2%/*}/OFL.txt" ]; then cp "${2%/*}/OFL.txt" "$out/fonts/$1-OFL.txt"; fi
+    else
+        cp "$INSTALLED/fonts/$1.ttf" "$INSTALLED/fonts/$1-OFL.txt" "$out/fonts/" 2>/dev/null
+    fi
+}
+font DMSans "$DATA/fonts/dm-sans/DMSans[opsz,wght].ttf"
+font GoogleSans "$DATA/fonts/google-sans/GoogleSans[GRAD,opsz,wght].ttf"
+
+# The bird goes into theme.conf as text: it gets its colors as it is shown,
+# and a theme can't read other files
+bird=""
+for file in "$DATA/icons/hicolor/scalable/apps/kirkus-mark.svg" /usr/share/icons/hicolor/scalable/apps/kirkus-mark.svg; do
+    if [ -z "$bird" ] && [ -s "$file" ]; then
+        bird="bird=\"$(sed 's/\\/\\\\/g; s/"/\\"/g' "$file" | tr '\n' ' ')\""
+    fi
+done
+[ -n "$bird" ] || bird=$(grep '^bird=' "$INSTALLED/theme.conf" 2>/dev/null)
+if [ -n "$bird" ]; then printf '\n; The Kirkus bird\n%s\n' "$bird" >>"$out/theme.conf"; fi
+exit 0

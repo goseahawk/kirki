@@ -1,0 +1,8 @@
+[Unit]
+Description=Kirkshell: get the title bars ready when Hyprland is updated
+Documentation=https://github.com/goseahawk/Kirkshell
+PartOf=graphical-session.target
+
+[Path]
+PathChanged=/usr/bin/Hyprland
+Unit=kirkshell-titlebars.service

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Starts Kirkshell from a text console: log in there and type kirkshell-session.
+exec /usr/local/bin/kirk-session "$@"

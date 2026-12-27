@@ -1,0 +1,453 @@
+#!/bin/bash
+# Kirkshell's icons: Conflux, by MoshiurRahmanAdib (GPL-3.0),
+# https://github.com/MoshiurRahmanAdib/Conflux-Icon-Theme
+#
+#   kirkshell-icons get
+#       gets Conflux from there (once: the version Kirkshell was tried with)
+#   kirkshell-icons theme dark|light|WINDOWS COLOR
+#       prints the name of the icon theme for dark or light mode, or to suit
+#       windows of this color, with folders in COLOR ("r,g,b" or "#rrggbb");
+#       makes it first, if it isn't there yet
+#
+# In ~/.local/share/icons:
+#   Conflux-Kirkshell                  Conflux itself, with its license and
+#                                      credits, changed only as below
+#   Conflux-Kirkshell-Dark-9b6ef3      the icon theme for dark mode and this
+#                                      accent color, using Conflux from there
+#
+# An icon theme for each color, as apps only look at the pictures again when
+# the name changes. And Conflux as it comes can't be used by KDE apps: for a
+# name it doesn't have, they take a shorter one it has ("folder" for
+# "folder-new") before they ask the next theme. So these themes have the rest
+# of Breeze's icons in them too.
+
+CONFLUX_URL=${KIRKSHELL_CONFLUX_REPO:-https://github.com/MoshiurRahmanAdib/Conflux-Icon-Theme.git}
+COMMIT=${KIRKSHELL_CONFLUX_COMMIT:-41ea35a22ce0f8746fcf12dbb7328ae395eeb110}
+# Goes up when what is done here to Conflux changes (it is then downloaded
+# again), and when only the icon themes made from it do
+RECIPE=1
+THEMES=2
+
+# A download never asks for anything (GitHub wants a password for what isn't
+# there any more) and doesn't hang for long
+export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30
+
+ICONS=${XDG_DATA_HOME:-$HOME/.local/share}/icons
+BREEZE=${KIRKSHELL_BREEZE:-/usr/share/icons}
+BASE=Conflux-Kirkshell
+PARTS=(apps devices emblems mimes places status)
+
+# What apps call icons that Conflux has under another name
+NAMES=(
+    google-chrome=chrome
+    com.visualstudio.code=vscode com.visualstudio.code.oss=vscode visual-studio-code=vscode
+    com.spotify.Client=spotify spotify-launcher=spotify
+    com.valvesoftware.Steam=steam
+    DV_Resolve=resolve davinci-resolve=resolve
+    idea=intellij_idea
+    org.videolan.VLC=vlc
+)
+
+# The buttons and menus of apps have line icons, which are Breeze's (the shell
+# has its own: quickshell/common/lineicons.js). These Conflux has as pictures,
+# so in the sizes of buttons and menus Breeze's are used (NAME=ANOTHER: the one
+# Breeze calls ANOTHER):
+ACTIONS=(bookmarks checkmark clock document-print-preview font go-home go-home-large
+    media-album-cover media-album-track package source-playlist source-smart-playlist
+    trash-empty user-identity)
+# and in menus only, as these are places and apps too:
+MENUS=(document-open-recent folder-open-recent user-trash user-trash-full
+    utilities-terminal=dialog-scripts)
+
+# For the window buttons of apps that take them from the icon theme (Firefox
+# does), and for menus: a line and a square, as on Kirkshell's title bars,
+# where Breeze has arrows (NAME|for 16 pixels|for 22 pixels)
+SIGNS=(
+    "window-minimize|M3 8h10v1H3z|M4 11h14v1H4z"
+    "window-maximize|M3 3h10v10H3zm1 1v8h8V4z|M4 4h14v14H4zm1 1v12h12V5z"
+    "window-restore|M3 5h8v8H3zm1 1v6h6V6zM5 3h8v8h-2v-1h1V4H6v1H5z|M4 7h11v11H4zm1 1v9h9V8zM7 4h11v11h-3v-1h2V5H8v2H7z"
+)
+
+# ---------------------------------------------------------------- Conflux
+
+# A picture as one line, and one put in the place of another
+flat() { tr '\n' ' ' <"$1"; }
+replace() { cat >"$1.new" && mv -f "$1.new" "$1"; }
+
+# Qt draws these wrongly, and this makes it draw them as they are meant to be
+mend() {
+    local file
+    # it knows no clip paths, but masks
+    for file in apps/scalable/{gparted,ticktick-alt,vim,vlc}.svg places/scalable/user-trash-full.svg \
+        mimes/scalable/{application-web-template,libreoffice-oasis-web}.svg; do
+        [ -f "$file" ] || continue
+        flat "$file" | sed 's/<clipPath/\n&/g; s/<\/clipPath>/&\n/g' | sed -E '
+            /^<clipPath/ {
+                s/ +(style|fill|opacity|clipPathUnits)="[^"]*"//g
+                s/^<clipPath([^>]*)>/<mask\1><g fill="#fff">/
+                s/<\/clipPath>$/<\/g><\/mask>/
+            }
+            s/ clip-path="/ mask="/g; s/clip-path:/mask:/g' | tr -d '\n' | replace "$file"
+    done
+    # a gradient that names another one gets that one's colors, not its own
+    for file in apps/scalable/{contacts,resolve}.svg; do
+        [ -f "$file" ] || continue
+        flat "$file" | sed -E 's/(<(linear|radial)Gradient[^>]*) xlink:href="#[^"]*"([^>]*[^>\/]> *<stop)/\1\3/g' |
+            replace "$file"
+    done
+}
+
+# Conflux has folders in light blue and eight other colors. The ones to show
+# in the accent color go into "folders", drawn in one color, Conflux's purple
+# (#aa5adc), which then only has to be exchanged (paint); "folders.list" has
+# every name they go by.
+folders() {
+    local file name blank drawing color mark
+    mkdir folders || return 1
+    for file in places/scalable/*.svg; do
+        name=${file##*/}
+        [ ! -L "$file" ] && [ -f "places/scalable/purple-$name" ] || continue
+        sed 's/#e791f3/#aa5adc/gI' "places/scalable/purple-$name" >"folders/$name"
+    done
+    # those that are only there in light blue
+    while IFS= read -r file; do
+        name=${file##*/}
+        case $name in blue-* | green-* | grey-* | orange-* | pink-* | purple-* | red-* | yellow-*) continue ;; esac
+        if [ -L "$file" ] || [ -e "folders/$name" ]; then continue; fi
+        sed -E 's/ class="ColorScheme-Highlight"//g
+            s/#(60c0f0|83d4fb|46a2d7|7cc1ea|56a1d3|88ccf2|67b1de)|currentColor/#aa5adc/gI
+            s/#008ea2/#000/gI' "$file" >"folders/$name"
+    done < <(grep -lEi '#(60c0f0|88ccf2)' places/scalable/*.svg)
+    # Some are still Conflux's older drawing of a folder (their shadow is an
+    # image). What is on them goes on the new one, so that all folders look
+    # alike: on these, and on those with a color of their own, which Dolphin
+    # offers for a folder.
+    blank=$(flat folders/folder.svg)
+    blank=${blank%</svg>*}
+    while IFS= read -r file; do
+        if [ -L "$file" ] || [ -e "folders/${file#places/scalable/}" ]; then continue; fi
+        drawing=$(flat "$file")
+        color=$(sed -nE 's/.*<image[^>]*>( *<g [^>]*>)? *<path fill="(#[^"]*)".*/\2/p' <<<"$drawing")
+        # (all after the last part of the folder itself)
+        mark=$(sed -E 's/.*<rect [^>]*url\(#[^>]*>//; s/^ *<path[^>]*> *<\/g>//; s/<\/svg>.*//' <<<"$drawing")
+        case $color,$mark in ,* | *"url(#"*) continue ;; esac
+        grep -q 'viewBox="0 0 16' <<<"$drawing" || mark="<g transform=\"scale(.26458)\">$mark</g>"
+        printf '%s%s</svg>\n' "${blank//#aa5adc/$color}" "$mark" >"$file"
+    done < <(grep -lF '<image' folders/*.svg places/scalable/{,pink-}folder*.svg)
+    # the icons of file managers are folders too, in shades of blue
+    # (the links to them go first, while they still lead there)
+    for name in org.kde.dolphin files org.gnome.Nautilus dolphin system-file-manager; do
+        [ ! -e "apps/scalable/$name.svg" ] || mv "apps/scalable/$name.svg" places/scalable/
+    done
+    cp places/scalable/{dolphin,system-file-manager}.svg folders/ || return 1
+    # links lead to the picture, or to another link
+    find places/scalable -name '*.svg' -printf '%f %l\n' | awk '
+        BEGIN { while (("ls folders" | getline f) > 0) tinted[f] = 1 }
+        { to[$1] = $2 }
+        END {
+            for (n in to) {
+                f = n
+                for (i = 0; i < 9 && to[f] != ""; i++) f = to[f]
+                if (f in tinted) print substr(n, 1, length(n) - 4)
+            }
+        }' | sort >folders.list
+    [ -s folders.list ]
+}
+
+get() {
+    local have name want="$COMMIT $RECIPE"
+    mkdir -p "$ICONS" && cd "$ICONS" || return 1
+    have=$(cat $BASE/.kirkshell 2>/dev/null)
+    [ "$have" = "$want" ] && return 0
+    # (left there if this was stopped before)
+    rm -rf ./.conflux-new ./.conflux-old
+    git init -q --bare .conflux-new/git &&
+        timeout --foreground 600 git -C .conflux-new/git fetch -q --depth 1 "$CONFLUX_URL" "$COMMIT" 2>/dev/null &&
+        mkdir .conflux-new/theme &&
+        # (its stars for ratings can hardly be seen on dark: Breeze's stay)
+        git -C .conflux-new/git archive FETCH_HEAD "${PARTS[@]}" LICENSE CREDITS.md README.md \
+            ':(exclude)*.sh' ':(exclude)emblems/*/rating*' ':(exclude)status/*/rating*' |
+        tar -x -C .conflux-new/theme &&
+        [ -f .conflux-new/theme/LICENSE ] && [ -f .conflux-new/theme/places/scalable/folder.svg ] || {
+        rm -rf ./.conflux-new
+        return 1
+    }
+    cd .conflux-new/theme || return 1
+    mend
+    for name in "${NAMES[@]}"; do
+        if [ -e "apps/scalable/${name#*=}.svg" ] && [ ! -e "apps/scalable/${name%=*}.svg" ]; then
+            ln -s "${name#*=}.svg" "apps/scalable/${name%=*}.svg"
+        fi
+    done
+    # (a small favorite would be such a star; a bigger one is a heart)
+    if [ -L emblems/16/emblem-favorite.svg ] && [ -e emblems/22/emblem-favorite.svg ]; then
+        ln -sf ../22/emblem-favorite.svg emblems/16/emblem-favorite.svg
+    fi
+    # ("Recent Locations" in Dolphin, next to "Recent Files")
+    [ -e places/scalable/folder-open-recent.svg ] || ln -s folder-recent.svg places/scalable/folder-open-recent.svg
+    folders || return 1
+    # What there is, for "breeze" below, and for the shell
+    find "${PARTS[@]}" -name '*.svg' -printf '%f\n' -o -name '*.png' -printf '%f\n' | sed 's/\.[a-z]*$//' | sort -u >names.list
+    cat >KIRKSHELL.txt <<EOF
+This is the Conflux icon theme by MoshiurRahmanAdib, as of commit $COMMIT:
+https://github.com/MoshiurRahmanAdib/Conflux-Icon-Theme
+
+Its license is the GNU GPL 3.0 (LICENSE), and what it is made from is in
+CREDITS.md. Kirkshell got it from there on $(LC_ALL=C date '+%B %-d, %Y') and changed it:
+
+- a few pictures, so that Qt draws them right
+- the older drawing of a folder, still used for some, is the newer one
+- "folders" has the folders (and the icons of file managers) in one color,
+  which Kirkshell exchanges for your accent color
+- more names for the icons of some apps, and no stars for ratings
+
+The rest is as its author made it. Problems with these icons may be due to
+the changes: tell Kirkshell first (https://github.com/goseahawk/Kirkshell).
+EOF
+    printf '%s\n' "$want" >.kirkshell
+    cd "$ICONS" || return 1
+    if [ -e $BASE ]; then mv -T $BASE .conflux-old || return 1; fi
+    mv -T .conflux-new/theme $BASE && rm -rf ./.conflux-new ./.conflux-old
+}
+
+# ---------------------------------------------------------------- the icon themes
+
+# What is in a file (nothing if it isn't there), without starting a program
+text() {
+    local text=
+    [ -r "$1" ] && IFS= read -rd '' text <"$1"
+    printf '%s' "$text"
+}
+
+# "r,g,b" or "#rrggbb" as rrggbb
+hex() {
+    if [[ $1 =~ ^#?([0-9a-fA-F]{6})$ ]]; then
+        printf '%s\n' "${BASH_REMATCH[1],,}"
+    elif [[ $1 =~ ^([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3})(,[0-9]+)?$ ]] && ((10#${BASH_REMATCH[1]} < 256 &&
+        10#${BASH_REMATCH[2]} < 256 && 10#${BASH_REMATCH[3]} < 256)); then
+        printf '%02x%02x%02x\n' "$((10#${BASH_REMATCH[1]}))" "$((10#${BASH_REMATCH[2]}))" "$((10#${BASH_REMATCH[3]}))"
+    else
+        return 1
+    fi
+}
+
+# mix COLOR WITH PERCENT: this much black (0) or white (255) in a color
+mix() {
+    local i
+    for i in 0 2 4; do printf '%02x' $(((16#${1:i:2} * (100 - $3) + $2 * $3) / 100)); done
+}
+
+# paint COLOR FILE...: the pictures in "folders", in this color
+paint() {
+    local color=$1
+    shift
+    # (the file managers' blues: the front, from top to bottom, and the back)
+    sed -i "s/#aa5adc/#$color/gI
+        s/#66c8ff/#$(mix "$color" 255 28)/gI; s/#1e7dde/#$(mix "$color" 0 8)/gI
+        s/#3b98d4/#$(mix "$color" 0 25)/gI; s/#0161b1/#$(mix "$color" 0 35)/gI" "$@"
+}
+
+# breeze NAME: the icons of "breeze" or "breeze-dark" that Conflux has no
+# picture of, as links in a folder of that name (the lines, in "actions" and
+# the like, are all there). Without this an app may take either, as every
+# toolkit chooses in its own way
+breeze() {
+    local from=$BREEZE/$1 to=.conflux-new$BREEZE/$1 made part parts=()
+    made=$(stat -c %Y "$from/index.theme")
+    [ "$(text "$BASE/$1/.kirkshell")" != "$made" ] || return 0
+    rm -rf ./.conflux-new ./.conflux-old
+    mkdir -p "$to" || return 1
+    for part in "$from"/*/; do
+        part=${part%/}
+        case ${part##*/} in
+            apps | devices | emblems | mimetypes | places | preferences) parts+=("$part") ;;
+            *) ln -s "$part" "$to/" || return 1 ;;
+        esac
+    done
+    # ("16@2x" is a link to "16", which stays one)
+    find "${parts[@]}" -type l -xtype d -print0 | xargs -0r cp -P --parents -t .conflux-new &&
+        find "${parts[@]}" ! -type d ! -xtype d | awk '
+            NR == FNR { has[$0] = 1; next }
+            { name = $0; sub(/.*\//, "", name); sub(/\.[a-z]*$/, "", name) }
+            !(name in has)' $BASE/names.list - |
+        xargs -rd '\n' cp -s --parents -t .conflux-new &&
+        printf '%s\n' "$made" >"$to/.kirkshell" || return 1
+    if [ -e "$BASE/$1" ]; then mv -T "$BASE/$1" .conflux-old || return 1; fi
+    mv -T "$to" "$BASE/$1" && rm -rf ./.conflux-new ./.conflux-old
+}
+
+# index BREEZE'S-NAME: index.theme. Conflux's folders, and Breeze's, in
+# "z-breeze", as they are in its own. Conflux's come first: in the lists (for
+# KDE), by name (for Qt), and for the scale of a sharp screen
+index() {
+    local breeze=$BREEZE/$1/index.theme scale size dirs="" scaled="" sections=""
+    section() {   # section PART FOLDER CONTEXT SMALLEST BIGGEST
+        local folder=$1/$2 lines="" size=64 type=Scalable
+        # (GTK takes the closest size: the lines, where there is a picture too)
+        [ "$1" != actions ] || size=$2
+        # (and first of all a folder for just one size, as Breeze's are)
+        if [[ $1 = *signs ]]; then size=$2 type=Fixed; fi
+        if [ "$scale" = 1 ]; then
+            dirs+="$folder,"
+        else
+            folder=$1@${scale}x/$2 lines="Scale=$scale"$'\n'
+            scaled+="$folder,"
+        fi
+        sections+=$'\n'"[$folder]"$'\n'"Context=$3"$'\n'"Size=$size"$'\n'"MinSize=$4"$'\n'"MaxSize=$5"$'\n'"${lines}Type=$type"$'\n'
+    }
+    breezes() {   # breezes LIST
+        sed -n "s/^$1=//p" "$breeze" | tr ',' '\n' | sed '/^$/d; s|^|z-breeze/|' | tr '\n' ','
+    }
+    for scale in 1 2 3; do
+        for size in 16 22 24; do section signs $size Actions $size $size; done
+        section actions 16 Actions 8 19
+        section actions 22 Actions 20 23
+        section actions 24 Actions 24 24
+        section apps scalable Applications 8 512
+        section devices scalable Devices 8 512
+        section emblems 16 Emblems 8 19
+        section emblems 22 Emblems 20 23
+        section emblems 24 Emblems 24 512
+        section mimes scalable MimeTypes 8 512
+        section places scalable Places 8 512
+        section apps symbolic Applications 8 512
+        section apps 512 Applications 8 512
+        section status 16 Status 8 19
+        section status 22 Status 20 23
+        section status 24 Status 24 512
+    done
+    dirs+=$(breezes Directories) scaled+=$(breezes ScaledDirectories)
+    # The signs are in Breeze's folders too. Of two folders for the same size
+    # GTK 3 (Firefox) takes the last, everything else the first
+    for scale in 1 2 3; do
+        for size in 16 22 24; do section z-signs $size Actions $size $size; done
+    done
+    printf '[Icon Theme]\nName=Conflux\nComment=%s\nInherits=%s,hicolor\nExample=folder\nHidden=true\nFollowsColorScheme=true\n' \
+        "Conflux by MoshiurRahmanAdib, with folders in the accent color, made by Kirkshell" "$1"
+    grep -E '^(KDE-Extensions|[A-Za-z]+(Overlay|Default|Sizes))=' "$breeze"
+    printf 'Directories=%s\nScaledDirectories=%s\n%s' "${dirs%,}" "${scaled%,}" "$sections"
+    awk '/^\[/ { own = $0 != "[Icon Theme]"; if (own) { print ""; sub(/^\[/, "[z-breeze/") } } own && NF && !/^#/' "$breeze"
+}
+
+# lines BREEZE'S-NAME: "actions", with Breeze's line icons for the names above
+lines() {
+    local size name file names
+    for size in 16 22 24; do
+        mkdir -p "actions/$size" || return 1
+        names=("${ACTIONS[@]}")
+        [ $size = 16 ] && names+=("${MENUS[@]}")
+        for name in "${names[@]}"; do
+            for file in "$BREEZE/$1"/{actions,devices,places,apps}/"$size/${name#*=}.svg"; do
+                if [ -e "$file" ]; then
+                    ln -s "$file" "actions/$size/${name%=*}.svg"
+                    break
+                fi
+            done
+        done
+    done
+}
+
+# signs BREEZE'S-NAME: "signs", with those above
+signs() {
+    local size sign name small big move="" color=232629
+    [ "$1" = breeze ] || color=fcfcfc
+    draw() {   # draw NAME PATH
+        cat >"signs/$size/$1.svg" <<EOF
+<svg xmlns="http://www.w3.org/2000/svg" width="$size" height="$size" viewBox="0 0 $size $size">
+  <style type="text/css" id="current-color-scheme">.ColorScheme-Text { color: #$color; }</style>
+  <path class="ColorScheme-Text" fill="currentColor"$move d="$2"/>
+</svg>
+EOF
+    }
+    for size in 16 22 24; do
+        mkdir -p "signs/$size" || return 1
+        [ $size != 24 ] || move=' transform="translate(1 1)"'
+        for sign in "${SIGNS[@]}"; do
+            IFS='|' read -r name small big <<<"$sign"
+            [ $size = 16 ] || small=$big
+            draw "$name" "$small" && draw "$name-symbolic" "$small" || return 1
+        done
+        # Hyprland tells apps they are maximized, so they always show the sign
+        # for going back: the square too, as on Kirkshell's title bars
+        cp "signs/$size/window-maximize-symbolic.svg" "signs/$size/window-restore-symbolic.svg" || return 1
+    done
+}
+
+# make NAME BREEZE'S-NAME COLOR MADE: the icon theme, in .conflux-new
+make_theme() {
+    local part scale file kirkus=kirkus folders=("$BASE"/folders/*.svg)
+    folders=("${folders[@]##*/}")
+    rm -rf ./.conflux-new ./.conflux-old
+    mkdir .conflux-new && cp -a $BASE/places .conflux-new/ && cp $BASE/folders/*.svg .conflux-new/places/scalable/ &&
+        cd .conflux-new && paint "$3" "${folders[@]/#/places/scalable/}" || return 1
+    for part in "${PARTS[@]}"; do
+        [ "$part" = places ] || ln -s "../$BASE/$part" "$part" || return 1
+    done
+    # Plasma's start menu takes its icon from here: the Kirkus bird, if the
+    # Kirkus icons (Breeze, but for that) are there
+    [ "$2" = breeze-dark ] || kirkus="kirkus-light"
+    for file in "$ICONS/$kirkus"/places/scalable/start-here*.svg "$BREEZE/$kirkus"/places/scalable/start-here*.svg; do
+        if [ -e "$file" ] && [ ! -e "places/scalable/${file##*/}" ]; then ln -s "$file" places/scalable/; fi
+    done
+    for scale in 2 3; do
+        for part in actions signs "${PARTS[@]}"; do ln -s "$part" "$part@${scale}x" || return 1; done
+    done
+    for part in "" @2x @3x; do ln -s signs "z-signs$part" || return 1; done
+    ln -s "../$BASE/$2" z-breeze && lines "$2" && signs "$2" && index "$2" >index.theme &&
+        printf '%s\n' "$4" >.kirkshell || return 1
+    cd "$ICONS" || return 1
+    if [ -e "$1" ]; then mv -T "$1" .conflux-old || return 1; fi
+    mv -T .conflux-new "$1" && rm -rf ./.conflux-old
+}
+
+theme() {
+    local mode=$1 breeze color name made all old
+    if [ "$mode" != dark ] && [ "$mode" != light ]; then
+        # (as the shell tells dark from light, in common/Theme.qml)
+        color=$(hex "$mode") || return 2
+        mode=light
+        ((299 * 16#${color:0:2} + 587 * 16#${color:2:2} + 114 * 16#${color:4:2} >= 127500)) || mode=dark
+    fi
+    if [ $mode = dark ]; then breeze="breeze-dark"; else breeze="breeze"; fi
+    color=$(hex "$2") || return 2
+    cd "$ICONS" 2>/dev/null && [ -s $BASE/folders.list ] && [ -s $BASE/names.list ] &&
+        [ -f "$BREEZE/$breeze/index.theme" ] || return 1
+    name=$BASE-${mode^}-$color
+    (breeze "$breeze") || return 1
+    # what it was made from: Conflux, and Breeze (which may be updated)
+    made="$(text $BASE/.kirkshell) $THEMES $(stat -c %Y "$BREEZE/$breeze/index.theme")"
+    if [ "$(text "$name/.kirkshell")" != "$made" ]; then
+        (make_theme "$name" "$breeze" "$color" "$made") || return 1
+    fi
+    touch "$name/.kirkshell"
+    # The last six stay (apps may still be using them); the ones used longest
+    # ago make room
+    all=("$BASE"-*/.kirkshell)
+    if ((${#all[@]} > 6)); then
+        # shellcheck disable=SC2012
+        ls -t "${all[@]}" | tail -n +7 | while IFS=/ read -r old _; do
+            mv -T "$old" .conflux-old && rm -rf ./.conflux-old
+        done
+    fi
+    printf '%s\n' "$name"
+}
+
+usage() {
+    echo "kirkshell-icons get | theme dark|light|WINDOWS COLOR" >&2
+    exit 2
+}
+
+# One at a time (the installer and the shell may both be at it): the folder
+# itself is locked
+if [ "$1" = get ] || [ "$1" = theme ]; then
+    mkdir -p "$ICONS" && exec 9<"$ICONS" && flock -w 60 9 || exit 1
+fi
+case $1 in
+    get) get || exit 1 ;;
+    theme)
+        theme "$2" "$3"
+        status=$?
+        [ $status != 2 ] || usage
+        exit $status ;;
+    *) usage ;;
+esac

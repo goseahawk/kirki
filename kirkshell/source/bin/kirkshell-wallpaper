@@ -1,0 +1,110 @@
+#!/bin/bash
+# Prints the file of the picture to show as the wallpaper, and on a second line
+# the same picture's dark version, if it has one, for the lock and login
+# screens, which are dark in light mode too (else the same file again).
+#
+#   kirkshell-wallpaper dark|light WIDTHxHEIGHT [PICTURE]
+#
+# PICTURE is the one picked in Kirkshell Settings: a file, or the folder of a
+# KDE wallpaper, which can have pictures for dark and light mode and of several
+# sizes (WIDTHxHEIGHT is the screen's, in its own pixels). Without one, or if it
+# is gone, it is the one picked in Plasma, or else Kirkus's.
+#
+# Kirkus's wallpaper is one drawing in two shades of gray, and those for light
+# mode are dark too. So light mode gets it in light colors: a copy of the
+# installed one, made here, in ~/.cache/kirkshell.
+
+mode=${1:-dark}
+size=${2:-1920x1080}
+picked=${3:-}
+
+DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/kirkshell
+
+# The drawing's own colors in light mode (the background and the bird), and
+# what they become: a little darker than windows and the panel, which stand
+# out on it
+GRAYS=(2e2f34 3b3c40)
+LIGHT=(ddd6c9 e6e0d5)
+
+in_plasma() {
+    awk '/^\[Containments\]\[[0-9]+\]\[Wallpaper\]\[org.kde.image\]\[General\]$/ { inside = 1; next }
+         /^\[/ { inside = 0 }
+         inside && /^Image=/ { sub(/^Image=/, ""); print; exit }' \
+        "$CONFIG_HOME/plasma-org.kde.plasma.desktop-appletsrc" 2>/dev/null
+}
+
+# measure NAME: sets w and h from "1920x1080" or "1920x1080.png"
+measure() {
+    [[ $1 =~ ^0*([1-9][0-9]{0,5})x0*([1-9][0-9]{0,5})(\.|$) ]] || return 1
+    w=${BASH_REMATCH[1]} h=${BASH_REMATCH[2]}
+}
+
+# best FOLDER: the picture in it that fits this screen best, as KDE sees it: of
+# the same shape first, and rather somewhat too large than too small
+best() {
+    local file w h off pick="" least=0
+    for file in "$1"/*; do
+        [ -f "$file" ] || continue
+        off=100000000
+        if measure "${file##*/}"; then
+            off=$((w * 1000 / h - width * 1000 / height))
+            off=$((${off#-} * 25 + (w < width ? (width - w) * 2 : w - width)))
+        fi
+        if [ -z "$pick" ] || [ "$off" -lt "$least" ]; then
+            pick=$file
+            least=$off
+        fi
+    done
+    printf '%s' "$pick"
+}
+
+# lighten FILE: Kirkus's drawing in light colors (the file itself if it has
+# other colors than expected, or no copy can be made)
+lighten() {
+    local copy=$CACHE/kirkus-light.svg new i
+    new=$(<"$1") || new=""
+    for i in 0 1; do
+        case $new in
+            *"#${GRAYS[i]}"*) new=${new//"#${GRAYS[i]}"/"#${LIGHT[i]}"} ;;
+            *) printf '%s' "$1"; return ;;
+        esac
+    done
+    if [ "$new" != "$(cat "$copy" 2>/dev/null)" ]; then
+        # (each screen asks: they may do this at the same time)
+        if ! { mkdir -p "$CACHE" && printf '%s\n' "$new" >"$copy.$$" && mv -f "$copy.$$" "$copy"; } 2>/dev/null; then
+            printf '%s' "$1"
+            return
+        fi
+    fi
+    printf '%s' "$copy"
+}
+
+measure "$size" || measure 1920x1080
+width=$w height=$h
+
+for picture in "$picked" "$(in_plasma)" "$DATA_HOME/wallpapers/kirkus" /usr/share/wallpapers/kirkus; do
+    picture=${picture#file://}
+    picture=${picture%/}
+    # shellcheck disable=SC2088  # (a "~" somebody wrote in the settings)
+    case $picture in
+        "") continue ;;
+        "~/"*) picture=$HOME/${picture#"~/"} ;;
+    esac
+    if [ -f "$picture" ]; then
+        light=$picture dark=$picture
+    else
+        light=$(best "$picture/contents/images")
+        dark=$(best "$picture/contents/images_dark")
+        light=${light:-$dark}
+        dark=${dark:-$light}
+        [ -n "$light" ] || continue
+        case $mode:$picture:$light in
+            light:*/kirkus:*.svg) light=$(lighten "$light") ;;
+        esac
+    fi
+    if [ "$mode" = light ]; then printf '%s\n' "$light" "$dark"; else printf '%s\n' "$dark" "$dark"; fi
+    exit 0
+done
+exit 1

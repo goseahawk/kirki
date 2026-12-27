@@ -1,0 +1,28 @@
+#!/bin/sh
+# System Update: kirki's updates (System Update in the launcher, and kirki's notifications). It opens kirki's
+# Updates page in Kirkshell Settings, or where that can't (in Plasma, or while an account uses its own newer copy
+# of Kirkshell), System Update's own window, with the same pages: /usr/share/kirkus/system-update.
+#
+#     kirk-system-update [updates | versions | history | snapshots | firewall]     (the page it opens at; System
+#                                                                                   Update's own window has the first three)
+#
+# If neither opens, the plain version does: kirk-auto-update-settings. On a pretend computer (KIRK_TEST_ROOT,
+# tools/pretend-updates.sh) it's always the window, which takes those settings with it.
+WINDOW=/usr/share/kirkus/system-update
+
+# kirki's Kirkshell, running
+if [ -z "${KIRK_TEST_ROOT:-}" ]; then
+  for shell in "${KIRKSHELL_DIR:-}" /usr/share/kirkshell; do
+    [ -n "$shell" ] && [ -d "$shell/quickshell" ] || continue
+    if qs ipc -p "$shell/quickshell" call kirkus open "${1:-updates}" >/dev/null 2>&1; then exit 0; fi
+  done
+fi
+
+# The window, open already? To the front
+if qs ipc -p "$WINDOW" call window open "${1:-}" >/dev/null 2>&1; then exit 0; fi
+
+started=$(date +%s)
+KIRK_PAGE=${1:-} qs -p "$WINDOW" && exit 0
+# (it had been open for a while: that's not a window that can't open)
+if [ $(( $(date +%s) - started )) -gt 15 ]; then exit 1; fi
+exec "${KIRK_TEST_BIN:-/usr/local/bin}/kirk-auto-update-settings"

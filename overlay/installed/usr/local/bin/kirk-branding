@@ -5,13 +5,15 @@
 # Never put an apostrophe in the name: GRUB's config generators read it from os-release, and an
 # ASCII apostrophe there produces a grub.cfg that fails grub-script-check.
 B="kirki"
-L="kirkus-logo"
-U="https://github.com/goseahawk/kirki"     # icon-theme name; shown in System Settings > About this System
+L="kirkus-logo"                             # icon-theme name; shown in Kirkshell Settings > About
+U="https://github.com/goseahawk/kirki"
 V=$(sed -n 's/^VERSION=//p' /etc/kirk-release 2>/dev/null | head -1 | tr -d '"[:space:]')
-case "$V" in
-  [0-9][0-9].[0-9][0-9].[0-9][0-9]) PRETTY="$B $V" ;;
-  *) V=""; PRETTY="$B" ;;
-esac
+# YY.MM.DD, or YY.MM.DD.N for later builds the same day
+if printf '%s\n' "$V" | grep -Eqx '[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?'; then
+  PRETTY="$B $V"
+else
+  V=""; PRETTY="$B"
+fi
 
 f=/usr/lib/os-release
 # set KEY=VALUE in os-release: replace the line if it's there, otherwise append it
@@ -24,7 +26,7 @@ if [ -f "$f" ]; then
     setkey VERSION_ID "$V"
   fi
   setkey LOGO "$L"
-  setkey HOME_URL "\"$U\""            # the link on the About page
+  setkey HOME_URL "\"$U\""
 fi
 printf "%s \\\\r (\\\\l)\n\n" "$PRETTY" > /etc/issue
 exit 0

@@ -3,11 +3,12 @@
 How kirki is put together, for anyone changing it or building their own image. If
 you just want to install and use it, see the [README](README.md).
 
-kirki is the Apple Silicon port of [kirkus](https://github.com/goseahawk/kirkus), under its own name. The desktop
-(`overlay/installed`: theme, login screen, splash, About page, updates, firewall) is the same; what's
-different is everything below it: Arch Linux ARM instead of Arch, the Asahi kernel and boot chain, a
-disk image written from macOS instead of an ISO, and a setup window on the first start instead of an
-installer.
+kirki is the Apple Silicon port of [kirkus](https://github.com/goseahawk/kirkus), under its own name. The
+desktop (Kirkshell, the settings pages, look, login screen, updates window, firewall, snapshots) is the same, and
+kirkus's [DEVELOPMENT.md](https://github.com/goseahawk/kirkus/blob/main/DEVELOPMENT.md) explains how it works.
+This file is about what's different: Arch Linux ARM instead of Arch, the Asahi kernel and boot chain, a disk image
+written from macOS instead of an ISO, a setup window on the first start instead of an installer, and updates
+without a day of Arch's to follow.
 
 ## Project layout
 
@@ -21,8 +22,10 @@ installer.
 | `asahi/make-installer-data.py` | writes `installer_data.json` for the Asahi installer |
 | `asahi/kirki.icns` | the icon in the Mac's startup picker (`branding/tools/make-icns.py` makes it) |
 | `apply-to-installed.sh` | updates an existing install to the current project |
+| `kirkshell/` | kirki's Kirkshell (`source/`), and `update.sh`, which puts it in `overlay/installed` |
 | `overlay/installed/` | files in every installed system, including the first-start setup |
 | `branding/` | the logo files and the tools that make every screen image from them |
+| `docs/` | the guide for users, with `README.md` and `UPDATING.md` |
 | `site/` | the website, published to GitHub Pages by `.github/workflows/website.yml` |
 | `.github/workflows/build-image.yml` | builds the image on GitHub's ARM servers and publishes a release |
 
@@ -78,9 +81,9 @@ What `build.sh` does:
 2. Runs `image/setup.sh` inside it with `arch-chroot`. It has to get to its last line, which leaves
    a marker (`/kirk-src/setup-complete`) that `build.sh` checks; otherwise the build stops. That adds the Asahi ALARM repository and its
    signing key, swaps the generic kernel for `linux-asahi` + `asahi-meta` + `asahi-desktop-meta`,
-   installs the kirki desktop, builds the GRUB image, writes fstab, installs `overlay/installed`,
+ installs the desktop (Kirkshell's packages come from `usr/share/kirkshell/packages`), builds the GRUB image, writes fstab, installs `overlay/installed`,
    rebuilds the initramfs and enables the services. Packages in its `OPTIONAL` list (Timeshift,
-   grub-btrfs, ufw, plasma-firewall, fastfetch) are skipped with a warning if Arch Linux ARM doesn't
+   grub-btrfs, ufw, fastfetch and a few more) are skipped with a warning if Arch Linux ARM doesn't
    have them; everything else is required.
 3. Makes `root.img`: Btrfs with the kirki subvolumes `@`, `@home`, `@log` and `@cache`, written with
    zstd compression to keep the image small, then runs `grub-mkconfig` on it.
@@ -135,6 +138,7 @@ Calamares package as Asahi ALARM's own first-boot setup, without its "choose a d
 - When Calamares has made the account, `kirk-setup-finish` records the install date in
   `/etc/kirk-release`, locks root, writes `/var/lib/kirkus/setup-done` and disables the service. Then
   the login screen starts.
+- `kirk-keyboard-default` gives the desktop the keyboard layout chosen there.
 - If Calamares is closed or crashes before that, it's shown again (three times), and then at the
   next start. Weekly updates and release updates wait until setup is done.
 - Logs: `journalctl -u kirk-setup`.
@@ -150,7 +154,7 @@ Calamares package as Asahi ALARM's own first-boot setup, without its "choose a d
 | `KIRK_CHIP` | the `apple,tNNNN` entry, e.g. t8103 (M1), t8112 (M2), t6020 (M2 Pro) |
 | `KIRK_LAPTOP` | a system battery in `/sys/class/power_supply` (Asahi calls it `macsmc-battery`) |
 
-The battery and power checks (`kirk-about-battery`, `kirk-auto-update`, `kirk-touchpad-setup`) go by
+The battery and power checks (`kirk-auto-update`, `kirk-touchpad-setup`) go by
 a power supply's `type` rather than its name, so they work with Asahi's `macsmc-battery` and
 `macsmc-ac`. Everything else Mac-specific (keyboard, Touch Bar, speakers, firmware) comes from the
 Asahi packages; kirki doesn't add its own fixes. `speakersafetyd` is enabled, since the speakers stay
@@ -163,20 +167,61 @@ then from its folder:
 
     sudo ./apply-to-installed.sh
 
-It installs the same files and settings as the image without reinstalling, takes a snapshot before
-rebuilding the initramfs, and never touches the EFI partition. It refuses to run on anything but an
-Apple Silicon Mac (`KIRK_FORCE=yes` overrides that), so a PC can't pick up this project by mistake.
+It takes a snapshot, brings all packages to the newest and adds missing ones, then installs the same files and
+settings as the image. If the packages can't be updated, or Arch Linux ARM's Hyprland or Quickshell is still older
+than Kirkshell needs, it stops before changing any of kirki's files. It never touches the EFI partition, and
+refuses to run on anything but an Apple Silicon Mac (`KIRK_FORCE=yes` overrides that), so a PC can't pick up this
+project by mistake.
 
 ## How updates work
 
-The same as kirkus on PCs (see its DEVELOPMENT.md), with these differences:
+As on kirkus (`kirk-update` does every update; `kirk-auto-update` starts it; Kirkshell Settings > Updates shows it),
+with one big difference: **there's no Arch date.** kirkus takes its packages from one day of the Arch Linux Archive.
+Arch Linux ARM and Asahi ALARM keep no old packages, so kirki always has the newest ones. It works like kirkus's
+Arch mode, for good:
 
-- Weekly updates refresh `archlinuxarm-keyring` and `asahi-alarm-keyring` first, then `pacman -Su`.
-  "Restart needed" is decided by whether `linux-asahi` changed.
+- `kirk-update --status` always says `ARCH_MODE=yes`, which is what the pages in Kirkshell Settings and
+  `backend.py` go by, and the history has `arch` as each update's day. There is no switch for it,
+  no `kirk-mirrorlist`, `arch-date` or catching up in steps.
+- **Nothing goes back to an earlier version.** `kirk-update --goto` only takes a newer one (for a version the Mac
+  went back from by restoring a snapshot, which isn't installed by itself). The way back is a snapshot.
+- Automatic updates install a new kirki version once it's out, and update packages and apps once a week. Both wait
+  while Arch has posted news since the last update (Arch Linux ARM follows Arch), and until setup is done.
+- `archlinuxarm-keyring` and `asahi-alarm-keyring` are updated first, then everything else.
+- Packages Arch Linux ARM has dropped are only removed if they were packaged there (`archlinuxarm.org`), nothing
+  needs them any more, and they were never installed by hand.
 - Releases come from `REPO=goseahawk/kirki` in `/etc/kirk-update.conf`.
 - The pre-upgrade snapshot hook also covers `linux-asahi`, `m1n1`, `uboot-asahi`, `asahi-scripts` and
   `asahi-fwextract`.
-- Arch's news is still what holds automatic updates back: Arch Linux ARM follows Arch.
+
+GRUB on the EFI partition is the one from the image, whatever the grub package does (kirkus's `kirk-grub-update`
+isn't here: kirki never writes to the EFI partition). So the boot menu doesn't have kirkus's separate page for
+snapshots; they're a normal submenu.
+
+## Kirkshell
+
+kirki has its own Kirkshell in `kirkshell/source`: kirkus's, with kirki's name in what people see, and other words on
+the update pages (no Arch mode, no going back). Change it there, then run `kirkshell/update.sh`, which writes the
+copies in `overlay/installed`. New versions of Kirkshell come by way of kirkus.
+
+Window title bars and older apps' tray icons are small programs that only fit the exact Hyprland they were built
+for. kirkus has them built by a workflow, for x86. Here `image/setup.sh` builds them while making the image, into
+`/usr/lib/kirkus/kirkshell`; if that fails, or Hyprland is updated later, Kirkshell builds its own on the Mac at the
+next login (a minute or two, and online the first time). They're never in the repository.
+
+## Bringing over changes from kirkus
+
+kirki has everything from kirkus up to commit `68dd5ef` (December 27, 2026). Update this line when you bring over more.
+
+Look at what changed since then (`git diff 68dd5ef..main` in kirkus), and bring over what isn't about PCs. For
+`kirkshell/source`, take kirkus's changes, keep kirki's names and texts, and run `kirkshell/update.sh`.
+Left out on purpose:
+
+- the Arch date and all that belongs to it: `arch-date`, `kirk-mirrorlist`, the weekly release, the long jump test
+- `kirk-grub-update` and `snapshots.txt`; writing to the EFI partition
+- moving over from KDE Plasma: no kirki with Plasma was ever released
+- the live USB, the text installer, and drivers and fixes for PCs and Intel Macs
+- the Kirkshell and Pictures workflows, which need Arch's x86 packages
 
 ## Versions and releases
 
@@ -184,7 +229,7 @@ Versions are the build date, `YY.MM.DD`, or `YY.MM.DD.N` for later builds the sa
 for PCs. Tag releases with the bare version. A release must contain every file in `out/`:
 `install.sh`, `installer_data.json` and the zip with its checksum. The workflow does this.
 
-Published releases reach every installed system after its next `pacman -Syu`, and new installs at
+Published releases reach every installed system by themselves within hours, and new installs at
 once (the install command follows "latest"). Test with a draft first.
 
 ## The website
@@ -201,7 +246,7 @@ Pages → Source: **GitHub Actions**.
 
 ## Not yet confirmed on real hardware
 
-Everything here has only been checked by syntax checks and by running the scripts against mock
-commands and fake device trees. Not yet confirmed on a Mac: a complete image build, the install from
-macOS, the first start (GRUB theme and splash under U-Boot, Plymouth, the setup window), and that
-Arch Linux ARM has every package in the list.
+Everything here has only been checked by syntax checks and by running the scripts against mock commands and fake
+device trees. Not yet confirmed on a Mac: a complete image build, the install from macOS, the first start (GRUB theme
+and splash under U-Boot, Plymouth, the setup window), Kirkshell on Asahi's graphics (Hyprland, its title bars and
+tray icons, sleep, screens with a notch), and updates.

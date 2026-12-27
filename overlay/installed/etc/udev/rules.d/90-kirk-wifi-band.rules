@@ -1,0 +1,4 @@
+# A Bluetooth device has connected. If it's headphones or a speaker, kirk-wifi-band moves Wi-Fi off 2.4 GHz, where it
+# can make the sound cut out.
+ACTION=="add", SUBSYSTEM=="bluetooth", ENV{DEVTYPE}=="link", TAG+="systemd", \
+  ENV{SYSTEMD_WANTS}+="kirk-wifi-band@.service"

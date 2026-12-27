@@ -1,0 +1,12 @@
+[Unit]
+Description=Kirkshell screen lock and power saving when idle
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+Environment=PATH=%h/.local/share/kirkshell/bin:/usr/local/sbin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/share/kirkshell/bin/kirkshell idle daemon
+Restart=on-failure
+RestartSec=2
+Slice=session.slice

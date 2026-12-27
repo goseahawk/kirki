@@ -1,5 +1,5 @@
 #!/bin/sh
-# kirk-notify TITLE BODY: show a desktop notification to everyone logged in to Plasma (best effort).
+# kirk-notify TITLE BODY: show a desktop notification to everyone logged in (best effort).
 # For root services, which have no desktop session of their own.
 for bus in /run/user/*/bus; do
   [ -S "$bus" ] || continue

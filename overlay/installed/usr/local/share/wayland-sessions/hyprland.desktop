@@ -1,0 +1,6 @@
+# Keeps plain Hyprland, which the hyprland package adds, off the login screen: it's what Kirkshell is
+# built on, not a desktop by itself.
+[Desktop Entry]
+Name=Hyprland
+Type=Application
+Hidden=true

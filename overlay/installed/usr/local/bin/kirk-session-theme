@@ -1,0 +1,42 @@
+#!/bin/bash
+# The rest of what Kirkshell's installer does for an account: the parts of its look that need the internet
+# or a while. For now those are its icons, Conflux, from their author's page on GitHub.
+#
+# This runs the installer's own steps, once for each version of kirki's Kirkshell. So what
+# "kirkshell update" changes elsewhere, an update of kirki changes here, and that goes for steps Kirkshell
+# adds later too. What you picked yourself stays as it is. It starts with the desktop
+# (/etc/xdg/autostart); what doesn't work, offline say, is tried again at the next login.
+OURS=${KIRK_TEST_KIRKSHELL:-/usr/share/kirkshell}
+[[ ${KIRKSHELL_DIR:-$OURS} == "$OURS" ]] || exit 0        # a copy of your own: its installer sees to it
+version=$(sed -n 's/^kirkus=//p' "$OURS/version")       # (kirkshell/update.sh in the project writes it)
+[[ -n $version ]] || version=$(sed -n 's/^commit=//p' "$OURS/version")
+mark=${XDG_STATE_HOME:-$HOME/.local/state}/kirkshell/kirkus-theme
+[[ $(cat "$mark" 2>/dev/null) != "$version" ]] || exit 0
+steps=$OURS/installer-steps.sh    # (kirkshell/update.sh in the project makes it)
+[[ -e $steps ]] || exit 0         # after going back to an earlier kirki
+
+# shellcheck source=/dev/null
+source "$steps"
+# Only the look, and of that only what kirki doesn't have for every account already:
+preflight() { :; }
+packages() { :; }
+configure() { DEST=$OURS; theme; }
+get_theme() { :; }                # the color schemes, the wallpaper
+apply_theme() { :; }              # kirk-session does this before the desktop starts
+get_clock_font() { :; }
+get_font() { return 1; }          # (so there's nothing for apply_font to do)
+failed=no
+warn() { failed=yes; printf '%s\n' "$*"; }
+
+nm-online -q -t 600 2>/dev/null   # wait for the internet (no wait if it's there)
+icons=(kreadconfig6 --file kdeglobals --group Icons --key Theme)
+was=$("${icons[@]}")
+main --update --configure
+[[ $failed == yes ]] || echo "$version" > "$mark"
+
+# A desktop that's running takes other icons only when its panel starts again. (Kirkshell's installer does
+# that after an update, too.) The lock screen goes with the panel, so not while the screen is locked.
+if [[ $("${icons[@]}") != "$was" && -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+  while [[ -e $XDG_RUNTIME_DIR/kirkshell-locked ]]; do sleep 5; done
+  systemctl --user try-restart kirkshell-shell.service
+fi

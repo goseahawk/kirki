@@ -4,21 +4,18 @@
 usage: make-screens.py [PROJECT_DIR]        (default: the project this script is in)
 
 Needs rsvg-convert (librsvg), Pillow and numpy. Writes straight into overlay/:
-  sddm/themes/kirkus/mark.png, plasma splash images/mark.png   the bird for dark screens
+  sddm/themes/kirkus/mark.png                                  the bird for dark screens
   plymouth/themes/kirkus/wordmark.png                          the word "kirki" for dark screens
   grub/themes/kirkus/background.png                            Ink, with the bird
-  plasma splash preview.png                                    the splash's preview in System Settings
-  wallpapers/kirkus/                                           the wallpaper ("Quiet"), dark and light
+  grub/themes/kirkus/scrollbar_*.png                           the boot menu's scrollbar
+  wallpapers/kirkus/                                           the wallpaper ("Quiet"): Ink, Graphite for Light
   backgrounds/kirkus.svg                                       the same wallpaper, where older accounts look
   icons/.../kirkus-logo.svg                                    the app icon
   icons/.../kirkus-mark.svg                                    the bird alone (launcher button)
   icons/kirkus/, icons/kirkus-light/                           the icon themes: Breeze, bird as start icon
 
-The Global Themes' previews and the login screen's preview are real screenshots, not drawn here;
-DEVELOPMENT.md says how to retake them.
-
-Every screen centres its image at x = W/2, y = H/2 - 50, and the images have even sizes, so the
-bird on the login screen and on the Plasma splash land on exactly the same pixels.
+Every screen centres its image at x = W/2, y = H/2 - 50, and the images have even sizes, so GRUB's bird,
+the boot splash's word and the login screen's bird sit on the same spot.
 """
 import os, re, shutil, subprocess, sys, tempfile
 import numpy as np
@@ -30,7 +27,8 @@ BUILD = os.path.join(ROOT, "branding", "build")
 INST = os.path.join(ROOT, "overlay", "installed")
 FONTS = os.path.join(INST, "usr", "share", "fonts", "kirkus")
 
-INK, BONE, MARIGOLD = (0x16, 0x17, 0x1b), (0xf3, 0xef, 0xe6), (0xf2, 0xa9, 0x3b)
+INK, BONE, PURPLE = (0x16, 0x17, 0x1b), (0xf3, 0xef, 0xe6), (0x9b, 0x6e, 0xf3)
+FILL, WHITE = (0x88, 0x52, 0xf1), (0xff, 0xff, 0xff)         # the purple behind words, and those
 DIM, FIELD, FIELD_LINE, HINT = (0x8f, 0x8b, 0x83), (0x1f, 0x20, 0x25), (0x2e, 0x2f, 0x35), (0x77, 0x73, 0x6b)
 SCREEN = (1440, 900)
 MARK_INK = 140          # the bird's height on screen, px
@@ -93,7 +91,6 @@ def save(im, *path):
 mark_dark = open(os.path.join(BUILD, "mark-dark.svg")).read()
 mark = at_ink_height(mark_dark, MARK_INK)
 save(mark, INST, "usr/share/sddm/themes/kirkus/mark.png")
-save(mark, INST, "usr/share/plasma/look-and-feel/org.kirkus.splash/contents/splash/images/mark.png")
 
 # ---- the word, for dark screens: the lockup's second group on its own ----
 logo_dark = open(os.path.join(BUILD, "logo-dark.svg")).read()
@@ -107,8 +104,16 @@ bg = Image.new("RGBA", SCREEN, INK + (255,))
 centred(bg, mark)
 save(bg.convert("RGB"), INST, "boot/grub/themes/kirkus/background.png")
 
-# ---- Plasma splash preview: the bird at full strength ----
-save(bg.convert("RGB"), INST, "usr/share/plasma/look-and-feel/org.kirkus.splash/contents/previews/splash.png")
+# ---- GRUB menu scrollbar: a slim, round-ended thumb on a faint track ----
+# GRUB stretches the middle slice (_c) and puts the round ends (_n, _s) above and below it.
+SB = 6                                           # its width, px; theme.txt's scrollbar_width
+for part, colour in (("frame", FIELD_LINE), ("thumb", HINT)):
+    disc = Image.new("RGBA", (SB * 8, SB * 8), colour + (0,))
+    ImageDraw.Draw(disc).ellipse([0, 0, SB * 8 - 1, SB * 8 - 1], fill=colour + (255,))
+    disc = disc.resize((SB, SB), Image.LANCZOS)
+    save(disc.crop((0, 0, SB, SB // 2)), INST, f"boot/grub/themes/kirkus/scrollbar_{part}_n.png")
+    save(disc.crop((0, SB // 2, SB, SB)), INST, f"boot/grub/themes/kirkus/scrollbar_{part}_s.png")
+    save(Image.new("RGBA", (SB, 1), colour + (255,)), INST, f"boot/grub/themes/kirkus/scrollbar_{part}_c.png")
 
 # ---- login screen preview: the faded bird, password field, clock and bottom bar ----
 def font(name, size):
@@ -124,14 +129,14 @@ def text(xy, s, size, fill, anchor="la", weight="Regular"):
 text((SCREEN[0] / 2, 44), "Tuesday, November 25     9:41 AM", 15, DIM, "ma")
 fx, fy = SCREEN[0] / 2 - 140, my + mark.height + 84
 d.rounded_rectangle([fx * S, fy * S, (fx + 280) * S, (fy + 42) * S], radius=21 * S,
-                    fill=FIELD, outline=MARIGOLD, width=S)      # focused, as the real screen starts
+                    fill=FIELD, outline=PURPLE, width=S)      # focused, as the real screen starts
 text((fx + 18, fy + 21), "Password for kirki", 15, HINT, "lm")
 gx, gy = fx + 280 - 5 - 32, fy + 5
 go = Image.new("RGBA", big.size)
-ImageDraw.Draw(go).ellipse([gx * S, gy * S, (gx + 32) * S, (gy + 32) * S], fill=MARIGOLD + (89,))
+ImageDraw.Draw(go).ellipse([gx * S, gy * S, (gx + 32) * S, (gy + 32) * S], fill=FILL + (89,))
 big.alpha_composite(go)
-text((gx + 16, gy + 16), "→", 17, INK + (89,), "mm")
-text((28, SCREEN[1] - 22), "Plasma (Wayland)", 13, DIM, "ls")
+text((gx + 16, gy + 16), "→", 17, WHITE + (89,), "mm")
+text((28, SCREEN[1] - 22), "Kirkshell", 13, DIM, "ls")
 x = SCREEN[0] - 28
 for label in ("Shut Down", "Restart", "Sleep"):
     text((x, SCREEN[1] - 22), label, 13, DIM, "rs")
@@ -144,7 +149,7 @@ save(pv.convert("RGB"), INST, "usr/share/sddm/themes/kirkus/preview.png")
 def element(colour):
     m = re.search(r'<(path|circle)\b([^>]*?fill="%s"[^>]*?)\s*/?>(?:\s*</\1>)?' % colour, mark_dark)
     return f"<{m.group(1)}{re.sub(r' fill=\"[^\"]*\"', '', m.group(2))}"
-BODY, HEAD, EYE = element("#f3efe6"), element("#f2a93b"), element("#16171b")
+BODY, HEAD, EYE = element("#f3efe6"), element("#9b6ef3"), element("#16171b")
 vb = [float(v) for v in re.search(r'viewBox="([^"]*)"', mark_dark).group(1).split()]
 probe = render(mark_dark, 2000)
 _k = vb[3] / 2000
@@ -167,7 +172,9 @@ def quiet(bg, tone):
             f'<rect width="{W}" height="{H}" fill="{bg}"/>'
             + bird(0.70 * W, 0.15 * H, 1.0 * H, tone, tone, bg) + "</svg>\n")
 QUIET_DARK = quiet("#16171b", "#222327")        # Ink, and Bone at about 5% over it
-QUIET_LIGHT = quiet("#f3efe6", "#e4e0d8")       # Bone, and Ink at about 7% over it
+# kirki Light: Graphite, a step lighter than Ink, and Bone at about 7% over it. Not a light colour:
+# Bone behind light windows made the whole screen glare.
+QUIET_LIGHT = quiet("#2e2f34", "#3b3c40")
 
 def write(text, *path):
     p = os.path.join(*path)
@@ -175,9 +182,8 @@ def write(text, *path):
     open(p, "w").write(text)
     print("wrote", os.path.relpath(p, ROOT))
 
-# A wallpaper package, like KDE's own: the Global Themes name it ("Image=kirkus"), so it's there
-# from the first frame of a new account and on the lock screen. Plasma shows images_dark/ with a dark
-# colour scheme and images/ with a light one.
+# A wallpaper package, like KDE's own: images_dark/ is for a dark colour scheme and images/ for a light
+# one. Kirkshell uses this one until you choose another.
 WP = os.path.join(INST, "usr/share/wallpapers/kirkus")
 write('{\n    "KPlugin": {\n        "Authors": [ { "Name": "kirki" } ],\n        "Id": "kirkus",\n'
       '        "Name": "kirki"\n    }\n}\n', WP, "metadata.json")
@@ -187,21 +193,20 @@ save(render(QUIET_DARK, 250).convert("RGB"), WP, "contents/screenshot.png")
 # the same picture at the path older accounts already point at
 write(QUIET_DARK, INST, "usr/share/backgrounds/kirkus.svg")
 
-# ---- the bird on its own, square, for the Application Launcher button. Its body takes the
-#      theme's text colour (KDE recolours "ColorScheme-Text"), so it's Bone on a dark panel and Ink
-#      on a light one; the head stays Marigold. ----
+# ---- the bird on its own, square, for the launcher button. Its body takes the theme's text colour
+#      (KDE recolours "ColorScheme-Text"), so it's Bone on a dark panel and Ink on a light one; the
+#      head is purple (Kirkshell shows it in the accent colour). ----
 side = max(INK_W, INK_H) * 1.06
 icon = (f'<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" '
         f'viewBox="{INK_X + INK_W / 2 - side / 2:.2f} {INK_Y + INK_H / 2 - side / 2:.2f} {side:.2f} {side:.2f}">'
         '<defs><style type="text/css" id="current-color-scheme">.ColorScheme-Text { color:#f3efe6; }</style></defs>'
-        f'{BODY} class="ColorScheme-Text" style="fill:currentColor"/>{HEAD} fill="#f2a93b"/>{EYE} fill="#16171b"/>'
+        f'{BODY} class="ColorScheme-Text" style="fill:currentColor"/>{HEAD} fill="#9b6ef3"/>{EYE} fill="#16171b"/>'
         '</svg>\n')
 write(icon, INST, "usr/share/icons/hicolor/scalable/apps/kirkus-mark.svg")
 
-# ---- icon themes "kirki" (Breeze Dark underneath) and "kirki Light" (Breeze underneath). They
+# ---- icon themes "kirkus" (Breeze Dark underneath) and "kirki Light" (Breeze underneath). They
 #      replace KDE's own logo, a "K" that looks like the old kirki mark, with the bird wherever KDE
-#      uses it as the start icon: the Application Launcher's default icon, its menu entries and the
-#      like. Everything else comes from Breeze. ----
+#      uses it as the start icon. Everything else comes from Breeze. ----
 START_ICONS = ("start-here", "start-here-symbolic", "start-here-kde", "start-here-kde-symbolic",
                "start-here-kde-plasma", "start-here-kde-plasma-symbolic")
 for theme, name, base in (("kirkus", "kirki", "breeze-dark"), ("kirkus-light", "kirki Light", "breeze")):
@@ -211,7 +216,7 @@ for theme, name, base in (("kirkus", "kirki", "breeze-dark"), ("kirkus-light", "
           f"Inherits={base},hicolor\n"
           "Example=start-here-kde\n"
           "DisplayDepth=32\n"
-          # like Breeze: icons take the colour scheme's colours (Marigold folders, the bird's body)
+          # like Breeze: icons take the colour scheme's colours (folders in the accent, the bird's body)
           "FollowsColorScheme=true\n"
           "KDE-Extensions=.svg\n"
           "DesktopDefault=48\nDesktopSizes=16,22,32,48,64,128,256\n"

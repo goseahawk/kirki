@@ -1,0 +1,131 @@
+#!/bin/bash
+# Starts Kirkshell, kirki's desktop: the "Kirkshell" entry on the login screen runs this.
+#
+# Kirkshell comes with kirki, in /usr/share/kirkshell, for every account. An account can also have a
+# copy of its own in ~/.local/share/kirkshell, from Kirkshell's own installer: to try a newer version, or
+# to change it. That one is used for as long as it's newer than kirki's or was changed; after that
+# kirki's takes over. The copy itself stays, for you to delete.
+#
+# Before the desktop starts this also does the little that Kirkshell's installer would do for an account.
+# (What needs the internet or a while, its icons, comes with the desktop: kirk-session-theme.) What goes
+# wrong here only ever leaves something at its default: the desktop starts all the same. Messages go to
+# ~/.local/share/sddm/wayland-session.log.
+#
+#     kirk-session --prepare     only that, all of it: for an account that hasn't logged in yet, so that its
+#                                first login finds everything in place
+OURS=${KIRK_TEST_KIRKSHELL:-/usr/share/kirkshell}
+BUILT=${KIRK_TEST_BUILT:-/usr/lib/kirkus/kirkshell}      # made with the image, image/setup.sh
+OWN=$HOME/.local/share/kirkshell
+CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/kirkshell
+
+of_ours() { sed -n "s/^$1=//p" "$OURS/version" 2>/dev/null; }
+
+# Should this account's own copy be used?
+own_copy_wins() {
+  local own ours
+  [[ -x $OWN/bin/kirkshell-start ]] || return 1
+  [[ -x $OURS/bin/kirkshell-start ]] || return 0
+  own=$(git -C "$OWN" log -1 --format=%ct 2>/dev/null) || return 0         # not a plain download: yours
+  [[ -z $(git -C "$OWN" status --porcelain 2>/dev/null) ]] || return 0     # changed by hand
+  ours=$(of_ours time)
+  (( ${own:-0} > ${ours:-0} ))
+}
+
+# Remove what Kirkshell's installer linked into the account: it would start parts of the old copy.
+leave_own_copy() {
+  local f found=no
+  for f in "$CONFIG"/systemd/user/kirkshell-* "$HOME/.local/bin/kirkshell" "$CONFIG/menus/kirkshell-applications.menu"; do
+    if [[ -L $f && $(readlink "$f") == "$OWN"/* ]]; then rm -f "$f"; found=yes; fi
+  done
+  f=$DATA/applications/kirkshell-settings.desktop
+  if grep -qsF "$OWN/bin/kirkshell" "$f"; then rm -f "$f"; found=yes; fi
+  f=$CONFIG/xdg-desktop-portal/hyprland-portals.conf
+  if grep -qs '^# Written by Kirkshell' "$f"; then rm -f "$f"; found=yes; fi
+  [[ $found == yes ]] || return 0
+  systemctl --user daemon-reload
+  echo "Using the Kirkshell that comes with kirki. Your own copy is still in $OWN; it isn't used any more."
+}
+
+# Kirkshell starts out with an accent color of its own. An account that never picked one gets it, once:
+# after that, having none is a choice too. (Kirkshell's installer does the same, with the same tool, and
+# leaves the same mark.)
+start_colors() {
+  local kde=$CONFIG/kdeglobals new=$STATE/kdeglobals scheme accent file
+  [[ ! -e $STATE/accent-set ]] || return 0
+  mkdir -p "$STATE" "$CONFIG"
+  # (kdedefaults: where Plasma kept what a theme chose)
+  read_kde() { XDG_CONFIG_DIRS="$CONFIG/kdedefaults:/etc/xdg" kreadconfig6 --file kdeglobals --group General --key "$1"; }
+  scheme=$(read_kde ColorScheme) accent=$(of_ours accent)
+  file=/usr/share/color-schemes/$scheme.colors
+  if [[ $scheme == KirkusDark && -n $accent && -z $(read_kde AccentColor) && -f $file ]]; then
+    [[ -e $kde ]] || : > "$kde"
+    kde=$(readlink -f "$kde")
+    if QML_XHR_ALLOW_FILE_READ=1 QML_XHR_ALLOW_FILE_WRITE=1 QT_QPA_PLATFORM=offscreen timeout 10 \
+         /usr/lib/qt6/bin/qml --apptype core "$OURS/share/kirkshell-colors.qml" -- \
+         "$kde" "$file" "$(sha1sum < "$file" | cut -d' ' -f1)" "$accent" "$new" && [[ -s $new ]]; then
+      chmod --reference="$kde" "$new"
+      mv -f "$new" "$kde"
+    fi
+    # (without the colors worked out above, Kirkshell still shows the accent, and other apps the plain scheme)
+    kwriteconfig6 --file kdeglobals --group General --key ColorScheme "$scheme"
+    kwriteconfig6 --file kdeglobals --group General --key AccentColor "$accent"
+  fi
+  touch "$STATE/accent-set"
+}
+
+# An account whose Konsole started before kirki's /etc/xdg/konsolerc said otherwise has an empty color
+# scheme in its settings: the desktop's colors in Plasma, but light ones without it.
+konsole_colors() {
+  if grep -qsx 'ColorScheme=' "$CONFIG/konsolerc"; then
+    kwriteconfig6 --file konsolerc --group UiSettings --key ColorScheme --delete
+  fi
+}
+
+# installer_step NAME: something Kirkshell's installer changes in an account's settings, done by the installer's
+# own function, now that no app is open. (Not every version of Kirkshell has it.)
+installer_step() (
+  steps=$OURS/installer-steps.sh      # (kirkshell/update.sh in the project makes it)
+  [[ -e $steps ]] || exit 0
+  # shellcheck source=/dev/null
+  source "$steps"
+  # shellcheck disable=SC2034  # (the installer's names for these; STATE is the same there)
+  CONFIG_HOME=$CONFIG DATA_HOME=$DATA
+  if declare -F "$1" >/dev/null; then "$1"; fi
+)
+
+# Window title bars and older apps' tray icons need small programs made for exactly this version of
+# Hyprland and Kirkshell. A new kirki has them ready made. Kirkshell itself checks that they fit, and makes
+# its own if not (after a minute or two, and for the first time only with internet).
+ready_made_parts() {
+  local plugins=$STATE/plugins tray=$STATE/xembed-tray
+  "$OURS/bin/kirkshell-titlebars" check >/dev/null 2>&1      # puts in place what it made earlier
+  if [[ -d $BUILT/plugins ]] && ! "$OURS/bin/kirkshell-titlebars" status >/dev/null 2>&1; then
+    mkdir -p "$plugins/next" && cp -f "$BUILT"/plugins/* "$plugins/next/"      # (check, as it starts, takes them)
+  fi
+  if [[ -d $BUILT/xembed-tray ]] && ! "$OURS/bin/kirkshell-xembed-tray" status >/dev/null 2>&1; then
+    mkdir -p "$tray" && install -m755 "$BUILT/xembed-tray/kirkshell-xembed-tray" "$tray/kirkshell-xembed-tray.new" \
+      && mv -f "$tray/kirkshell-xembed-tray.new" "$tray/kirkshell-xembed-tray" && cp -f "$BUILT/xembed-tray/version" "$tray/version"
+  fi
+}
+
+if [[ ${1:-} == --prepare ]]; then
+  start_colors
+  exec kirk-session-theme
+fi
+konsole_colors
+if own_copy_wins; then
+  echo "Using this account's own copy of Kirkshell ($OWN)."
+  exec "$OWN/bin/kirkshell-start" "$@"
+fi
+leave_own_copy
+start_colors
+installer_step forget_maximized      # (goes by the parts below: without them, Kirkshell is new to this account)
+ready_made_parts
+mkdir -p "$DATA/icons"      # for kirk-session-theme: apps only look there if it's there when they start
+# A file for your own settings, kept through updates
+if [[ ! -e $CONFIG/kirkshell/hyprland.lua ]]; then
+  mkdir -p "$CONFIG/kirkshell" && cp "$OURS/share/hyprland-user.lua" "$CONFIG/kirkshell/hyprland.lua"
+fi
+exec "$OURS/bin/kirkshell-start" "$@"

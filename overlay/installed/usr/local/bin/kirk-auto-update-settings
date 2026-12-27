@@ -1,22 +1,24 @@
 #!/bin/bash
-# "System Update" in System Settings: turn the weekly automatic updates on or off.
-now=$(/usr/local/bin/kirk-auto-update status | head -1)
+# The plain version of System Update, for when its window (kirk-system-update) can't open: the automatic
+# update setting, with kdialog. Updating now: sudo kirk-update
+mode=$(/usr/local/bin/kirk-update --status | sed -n 's/^AUTO=//p')
 last=$(/usr/local/bin/kirk-auto-update status | sed -n 2p)
-[[ $now == *on ]] && { a=on; b=off; cur=on; } || { a=off; b=on; cur=off; }
+case $mode in notify) cur=notify ;; no) cur=off ;; *) cur=on ;; esac
+sel() { [[ $1 == "$cur" ]] && echo on || echo off; }
 
 choice=$(kdialog --title "System Update" --icon system-software-update --radiolist \
-"Once a week, kirki can update your system and your Flatpak apps for you. It waits until you're plugged in and not on a metered connection, takes a snapshot first, and lets you know when it's done.
+"kirki can update itself: new versions of kirki install once they're out, and your apps from Discover update once a week. It waits until you're plugged in and not on a metered connection, and takes a snapshot first.
 
-If Arch has posted news that may need your attention, it asks you to read it and update by hand instead.
+To update right now, open Konsole and run: sudo kirk-update
 ${last:+
 $last}" \
-  on "Update automatically every week" $a \
-  off "Don't update automatically (update with sudo pacman -Syu)" $b) || exit 0
+  on "Update automatically (recommended)" "$(sel on)" \
+  notify "Just tell me when an update is ready" "$(sel notify)" \
+  off "Don't check for updates" "$(sel off)") || exit 0
 [[ -z $choice || $choice == "$cur" ]] && exit 0
 
-if pkexec /usr/local/bin/kirk-auto-update "$choice" >/dev/null; then
-  [[ $choice == on ]] && msg="Automatic weekly updates are on." || msg="Automatic weekly updates are off."
-  kdialog --title "System Update" --msgbox "$msg"
+if out=$(pkexec /usr/local/bin/kirk-auto-update "$choice"); then
+  kdialog --title "System Update" --msgbox "$out"
 else
   kdialog --title "System Update" --error "The setting wasn't changed."
 fi

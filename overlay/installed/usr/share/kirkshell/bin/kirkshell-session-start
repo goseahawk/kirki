@@ -1,0 +1,35 @@
+#!/bin/bash
+# Runs once Hyprland is up: hands the session's environment to systemd and
+# D-Bus (so apps started from anywhere get it) and starts the panel and the
+# background helpers.
+
+KIRKSHELL_DIR=${KIRKSHELL_DIR:-$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)}
+
+vars=(DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+    XDG_SESSION_DESKTOP QT_QPA_PLATFORMTHEME QT_QPA_PLATFORM QT_AUTO_SCREEN_SCALE_FACTOR PATH
+    XDG_DATA_DIRS XDG_CONFIG_DIRS KDE_FULL_SESSION KDE_SESSION_VERSION KDE_APPLICATIONS_AS_SCOPE
+    XDG_MENU_PREFIX XCURSOR_THEME XCURSOR_SIZE ELECTRON_OZONE_PLATFORM_HINT MOZ_ENABLE_WAYLAND
+    _JAVA_AWT_WM_NONREPARENTING KIRKSHELL_DIR SSH_AUTH_SOCK
+    XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_DATA_HOME
+    LANG LANGUAGE LC_NUMERIC LC_TIME LC_MONETARY LC_MEASUREMENT LC_COLLATE LC_CTYPE LC_ADDRESS LC_NAME
+    LC_PAPER LC_TELEPHONE LC_MESSAGES)
+present=()
+for v in "${vars[@]}"; do
+    [ -n "${!v+x}" ] && present+=("$v")
+done
+systemctl --user import-environment "${present[@]}"
+dbus-update-activation-environment --systemd "${present[@]}" 2>/dev/null
+
+# hypridle set up for a plain Hyprland session would fight Kirkshell's own
+systemctl --user stop hypridle.service 2>/dev/null
+
+systemctl --user start kirkshell-session.target
+
+# Window title bars: if Hyprland was updated outside a session, build them
+# for it now, in the background (bin/kirkshell-titlebars)
+systemctl --user start --no-block kirkshell-titlebars.service 2>/dev/null ||
+    "$KIRKSHELL_DIR/bin/kirkshell-titlebars" session >/dev/null 2>&1 &
+
+# Let KDE apps find installed apps and file types ("Open with")
+command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 &
+exit 0

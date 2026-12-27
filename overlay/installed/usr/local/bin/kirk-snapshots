@@ -1,0 +1,140 @@
+#!/bin/bash
+# Timeshift's snapshots of the system (on Btrfs), for the Snapshots page in Kirkshell Settings, which runs this with
+# pkexec (org.kirkus.snapshots.policy: listing them needs no password, changing them an administrator's), and for
+# the command line.
+#
+#   sudo kirk-snapshots list            lines of KEY=value: state (ok; nobtrfs: not on Btrfs; none: no Timeshift),
+#                                       schedule (daily, weekly or off: Timeshift's own snapshots; kirki takes one
+#                                       before each update as well), days and weeks (how many of those it keeps),
+#                                       restored=NAME while a restored one waits for the restart, booted=NAME when
+#                                       the computer was started from one (from the boot menu: restoring it keeps it),
+#                                       and snapshot=NAME<tab>TAGS<tab>COMMENT for each, oldest first
+#   sudo kirk-snapshots take            take one now
+#   sudo kirk-snapshots delete NAME     delete one
+#   sudo kirk-snapshots restore NAME    the system goes back to how it was then as the computer restarts (not your
+#                                       files: Timeshift leaves home folders out). Timeshift keeps the system as it
+#                                       is now as a snapshot too. Until the restart, kirk-update doesn't update.
+#   sudo kirk-snapshots schedule daily|weekly|off
+#
+# Comments never have an apostrophe: they have broken grub-btrfs's boot menu. Tests: KIRK_TEST_ROOT (a folder
+# standing in for /), KIRK_TEST_BIN (where timeshift and findmnt are).
+set -uo pipefail
+R=${KIRK_TEST_ROOT:-}
+CONF=$R/etc/timeshift/timeshift.json
+RESTORED=$R/run/kirkus/restored   # the snapshot restored, until the restart (/run goes with it)
+if [[ -n ${KIRK_TEST_BIN:-} ]]; then PATH=$KIRK_TEST_BIN:$PATH; fi
+name_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$'
+
+usage() { echo "usage: kirk-snapshots list | take | delete NAME | restore NAME | schedule daily|weekly|off" >&2; exit 2; }
+need_root() { [[ $EUID -eq 0 || -n $R ]] || { echo "Run it as root: sudo kirk-snapshots $*" >&2; exit 1; }; }
+state() {   # (started from a read-only snapshot, / is an overlay over it: grub-btrfs-overlayfs)
+  if [[ ! $(findmnt -no FSTYPE / 2>/dev/null) =~ ^(btrfs|overlay)$ ]]; then echo nobtrfs
+  elif ! command -v timeshift >/dev/null || [[ ! -f $CONF ]]; then echo none
+  else echo ok; fi
+}
+usable() {
+  case $(state) in
+    nobtrfs) echo "Snapshots need the Btrfs file system, and this computer doesn't use it." >&2; exit 1 ;;
+    none) echo "Timeshift isn't set up on this computer." >&2; exit 1 ;;
+  esac
+}
+known() {   # known NAME: one of the snapshots
+  local found
+  [[ $1 =~ $name_re ]] || { echo "Not a snapshot's name: '$1'" >&2; exit 2; }
+  found=$(list_snapshots) || exit 1
+  cut -f1 <<< "$found" | grep -qxF -- "$1" || { echo "There's no snapshot $1." >&2; exit 1; }
+}
+# The one the computer was started from in the boot menu, if any (grub-btrfs starts it with
+# rootflags=subvol=timeshift-btrfs/snapshots/NAME/@)
+booted() {
+  grep -oE 'timeshift-btrfs/snapshots/[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}/@' "$R/proc/cmdline" 2>/dev/null \
+    | head -n 1 | cut -d/ -f3
+}
+
+# Timeshift's list (NUM > NAME TAGS DESCRIPTION, in columns two spaces apart) as NAME<tab>TAGS<tab>COMMENT. Timeshift
+# fails when there are none too, but says so.
+list_snapshots() {
+  local out status
+  out=$(timeshift --list --scripted 2>&1)
+  status=$?
+  if (( status != 0 )) && ! grep -q '^No snapshots found' <<< "$out"; then
+    echo "Timeshift couldn't list the snapshots: $(grep . <<< "$out" | tail -n 1)" >&2
+    return 1
+  fi
+  sed -n '/^-----/,$p' <<< "$out" | sed -nE \
+    's/^ *[0-9]+ +> +([0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}) +([OBHDWM]( [OBHDWM])*)( {2,}(.*[^ ]))? *$/\1\t\2\t\5/p'
+}
+
+# Timeshift's own schedule (daily, weekly or off), and how many of each it keeps
+schedule() {
+  python3 -I -c '
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        c = json.load(f)
+except (OSError, ValueError):
+    c = {}
+on = lambda k: str(c.get(k, "false")).lower() == "true"
+count = lambda k: str(c.get(k, "")) if str(c.get(k, "")).isdigit() else ""
+print("schedule=" + ("daily" if on("schedule_daily") or on("schedule_hourly") else
+                     "weekly" if on("schedule_weekly") or on("schedule_monthly") else "off"))
+print("days=" + count("count_daily"))
+print("weeks=" + count("count_weekly"))
+' "$CONF"
+}
+
+# daily: Timeshift's daily and weekly snapshots (as the installer sets it up), weekly: those only, off: none
+set_schedule() {
+  python3 -I -c '
+import json, os, sys
+path, want = sys.argv[1], sys.argv[2]
+with open(path, encoding="utf-8") as f:
+    c = json.load(f)
+on = {"daily": ("daily", "weekly"), "weekly": ("weekly",), "off": ()}[want]
+for k in ("hourly", "daily", "weekly", "monthly", "boot"):
+    c["schedule_" + k] = "true" if k in on else "false"
+with open(path + ".kirkus-new", "w", encoding="utf-8") as f:
+    json.dump(c, f, indent=2)
+    f.write("\n")
+os.chmod(path + ".kirkus-new", 0o644)
+os.replace(path + ".kirkus-new", path)
+' "$CONF" "$1"
+}
+
+case ${1:-} in
+  list)
+    need_root "$@"
+    s=$(state)
+    if [[ $s != ok ]]; then echo "state=$s"; exit 0; fi
+    found=$(list_snapshots) || exit 1
+    echo "state=ok"
+    schedule
+    restored=$(head -n 1 "$RESTORED" 2>/dev/null)
+    if [[ $restored =~ $name_re ]]; then echo "restored=$restored"; fi
+    booted=$(booted)
+    if [[ -n $booted ]]; then echo "booted=$booted"; fi
+    if [[ -n $found ]]; then sed 's/^/snapshot=/' <<< "$found"; fi
+    ;;
+  take)
+    need_root "$@"; usable
+    timeshift --create --comments "Taken by you" --scripted >/dev/null || { echo "The snapshot wasn't taken." >&2; exit 1; }
+    ;;
+  delete)
+    [[ -n ${2:-} ]] || usage
+    need_root "$@"; usable; known "$2"
+    if [[ $(booted) == "$2" ]]; then echo "Your computer is started from this snapshot, so it can't be deleted now." >&2; exit 1; fi
+    timeshift --delete --snapshot "$2" --scripted >/dev/null || { echo "The snapshot wasn't deleted." >&2; exit 1; }
+    ;;
+  restore)
+    [[ -n ${2:-} ]] || usage
+    need_root "$@"; usable; known "$2"
+    timeshift --restore --snapshot "$2" --scripted --yes >/dev/null || { echo "The snapshot wasn't restored." >&2; exit 1; }
+    mkdir -p "${RESTORED%/*}" && echo "$2" > "$RESTORED"
+    ;;
+  schedule)
+    [[ ${2:-} =~ ^(daily|weekly|off)$ ]] || usage
+    need_root "$@"; usable
+    set_schedule "$2" || { echo "The schedule wasn't changed." >&2; exit 1; }
+    ;;
+  *) usage ;;
+esac

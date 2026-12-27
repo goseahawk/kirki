@@ -1,0 +1,9 @@
+[Unit]
+Description=Kirkshell: power button opens the logout screen
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/systemd-inhibit --what=handle-power-key --who=Kirkshell --why="The power button opens the logout screen" --mode=block /usr/bin/sleep infinity
+Slice=background.slice

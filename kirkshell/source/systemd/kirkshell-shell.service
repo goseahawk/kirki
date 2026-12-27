@@ -1,0 +1,14 @@
+[Unit]
+Description=Kirkshell panel and desktop shell
+Documentation=https://github.com/goseahawk/Kirkshell
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/qs --no-duplicate -p %h/.local/share/kirkshell/quickshell
+Restart=on-failure
+RestartSec=2
+# Apps started from the panel keep running if the shell restarts
+KillMode=process
+Slice=session.slice

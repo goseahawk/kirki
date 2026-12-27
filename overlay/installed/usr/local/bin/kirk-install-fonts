@@ -1,8 +1,9 @@
 #!/bin/sh
-# Makes the kirki typeface, DM Sans, available system-wide (so the login screen, which runs as its
-# own user, can use it). The fonts ship with kirki in /usr/share/fonts/kirkus; this refreshes the
-# font cache so they're found straight away. DM Sans is under the SIL Open Font License
-# (/usr/share/licenses/kirkus-fonts). Safe to re-run; never fails the caller.
+# Makes kirki's typefaces available to everyone: DM Sans (the login screen, which runs as its own user,
+# and the lock screen's clock, which needs the variable version) and Google Sans (the desktop). They ship
+# with kirki in /usr/share/fonts/kirkus; this refreshes the font cache so they're found straight away.
+# Both are under the SIL Open Font License (/usr/share/licenses/kirkus-fonts). Safe to re-run; never fails
+# the caller.
 fc-cache -f /usr/share/fonts/kirkus >/dev/null 2>&1
-echo "DM Sans is ready."
+echo "The kirki fonts are ready."
 exit 0

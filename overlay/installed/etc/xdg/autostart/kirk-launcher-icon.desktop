@@ -1,6 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=kirki launcher icon
-Exec=/usr/local/bin/kirk-set-launcher-icon
-OnlyShowIn=KDE;
-NoDisplay=true

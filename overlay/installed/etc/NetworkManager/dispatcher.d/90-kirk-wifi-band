@@ -1,0 +1,6 @@
+#!/bin/sh
+# NetworkManager runs this as DEVICE ACTION. Wi-Fi has connected, or gone over to another access point (which gives it a
+# new lease): if there's Bluetooth sound, kirk-wifi-band moves it off 2.4 GHz.
+case $2 in up | dhcp4-change) ;; *) exit 0 ;; esac
+[ -e "/sys/class/net/$1/phy80211" ] || [ -e "/sys/class/net/$1/wireless" ] || exit 0
+exec systemctl start --no-block "kirk-wifi-band@$1.service"

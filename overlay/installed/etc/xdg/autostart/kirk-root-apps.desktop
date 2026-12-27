@@ -1,0 +1,8 @@
+# Apps that run as administrator, such as Timeshift, can only open a window if Xwayland lets them, and
+# Hyprland's lets nobody but you. This lets the computer's administrator (root) in as well.
+[Desktop Entry]
+Type=Application
+Name=Windows of apps that run as administrator
+Exec=xhost +si:localuser:root
+OnlyShowIn=Hyprland;
+NoDisplay=true

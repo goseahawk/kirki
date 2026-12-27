@@ -1,94 +1,502 @@
 #!/usr/bin/env bash
-# Applies the newest published kirki release, if it's newer than what's installed.
+# kirki updates: the newest kirki version (kirki's own files), the newest packages from Arch Linux ARM and
+# Asahi ALARM, then the Flatpak apps.
 #
-#   sudo kirk-update            check now and apply if there's a newer release
-#   sudo kirk-update --check    only say whether there's one
-#   sudo kirk-update --main     apply the newest changes on GitHub (the main branch), released or not
+#   sudo kirk-update                   update now: all three
+#   sudo kirk-update --goto 26.11.28   install that kirki version, if it's newer than this one: for a version
+#                                      this Mac went back from, which isn't installed by itself. Going back isn't
+#                                      possible this way, since Arch Linux ARM only has its newest packages;
+#                                      restoring a snapshot is (Kirkshell Settings > Snapshots).
+#   sudo kirk-update --main            install the newest unreleased changes (GitHub's main branch)
+#   kirk-update --check                is there a newer kirki version?
 #
-# Started automatically (as kirk-update.service) after pacman upgrades packages; see
-# /etc/kirk-update.conf to turn that off. Logs: journalctl -u kirk-update
-set -euo pipefail
-[[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
+# (On kirkus for PCs, a version also names the day of Arch's packages it uses. Nobody keeps Arch Linux ARM's
+# old packages, so kirki always works like kirkus's "Arch mode", and says so to the Updates pages: ARCH_MODE=yes.)
+#
+# Used by the rest of kirki:
+#   kirk-update --status               this computer's update state, as KEY=value lines (System Update)
+#   kirk-update --newest               the version automatic updates would install now, if any
+#                                      (exit 3 if GitHub can't be reached)
+#   pkexec kirk-update --start [--goto VERSION]
+#                                      the same as a service (kirk-update-now, kirk-update-goto@VERSION),
+#                                      so it carries on when System Update's window is closed
+#
+# Automatic updates never install a version this computer went back from (by restoring a snapshot from before
+# it); they wait for the next one.
+#
+# While it runs: progress in /run/kirkus/status (KEY=value lines: STATE starting|running|done|failed,
+# ACTION, TARGET version, TITLE, STEP, STEP_NO of STEPS, RESULT, STARTED, FINISHED, PID), the output in
+# /run/kirkus/update.log, and /run/kirkus/restart-needed once a restart is due. Nothing is updated while it
+# would be lost: while a snapshot restored with kirk-snapshots waits for the restart that brings it back
+# (/run/kirkus/restored), or started from a snapshot in the boot menu (the next start is of the usual system).
+# Each run adds a line to /var/log/kirkus/history:
+#     EPOCH <tab> ACTION <tab> FROM <tab> TO <tab> ARCH_DATE <tab> RESULT
+# ACTION is install, update, goto or main; ARCH_DATE is always "arch" (the newest packages of the moment);
+# RESULT is ok or failed. It lives in /var/log so that
+# restoring a snapshot doesn't rewind it. Logs: journalctl -u 'kirk-*update*'
+set -uo pipefail
+ARGS=("$@")
+R=${KIRK_TEST_ROOT:-}                 # tests only: a folder standing in for /
+BIN=${KIRK_TEST_BIN:-/usr/local/bin}  # tests only: where kirk-notify and kirk-auto-update are
 
+AUTO_SYSTEM_UPDATE=yes
 AUTO_UPDATE=yes
 REPO=goseahawk/kirki
-[[ -r /etc/kirk-update.conf ]] && . /etc/kirk-update.conf
-STATE=/var/lib/kirkus/applied-release
-CACHE=/var/cache/kirkus
+CONF=$R/etc/kirk-update.conf
+# shellcheck source=/dev/null
+[[ -r $CONF ]] && . "$CONF"
+RELEASE=$R/etc/kirk-release
+RUN=$R/run/kirkus
+STATUS=$RUN/status
+LOG=$RUN/update.log
+LOCK=$RUN/lock
+HIST=$R/var/log/kirkus/history
+TOLD=$R/var/lib/kirkus/failure-told   # the failed automatic update last notified about
+NEWEST=$R/var/lib/kirkus/newest       # a new version that's ready, for the panel (kirk-auto-update)
+CACHE=$R/var/cache/kirkus
 ver_re='^[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$'
 
-mode=apply
-case ${1:-} in
-  --check) mode=check ;;
-  --auto)  mode=auto ;;     # used by the service
-  --main)  mode=main ;;
-  "")      ;;
-  *) echo "usage: kirk-update [--check | --main]"; exit 2 ;;
-esac
-if [[ $mode == auto && $AUTO_UPDATE != yes ]]; then
-  echo "Automatic kirki updates are off (AUTO_UPDATE in /etc/kirk-update.conf)."; exit 0
-fi
-if [[ $mode == auto && ! -e /var/lib/kirkus/setup-done ]]; then
-  echo "First-start setup isn't finished yet; checking after the next upgrade."; exit 0
-fi
+usage() {
+  echo "usage: kirk-update [--goto VERSION | --main | --check | --status | --newest]"
+  echo "       kirk-update --start [--goto VERSION]"
+  exit "${1:-2}"
+}
+need_root() { [[ $EUID -eq 0 ]] || exec sudo "$0" "${ARGS[@]}"; }
 
-# Started from a pacman hook, pacman is still running. Wait for it to finish (up to an hour).
-for _ in $(seq 720); do [[ -e /var/lib/pacman/db.lck ]] || break; sleep 5; done
-[[ -e /var/lib/pacman/db.lck ]] && { echo "pacman is still busy; trying again after the next upgrade."; exit 0; }
-
-installed=$(sed -n 's/^VERSION=//p' /etc/kirk-release 2>/dev/null | head -1)
+# ------------------------------------------------------------------------------------- reading state
 # Versions are YY.MM.DD, with .1, .2... for later builds the same day; sort -V orders them.
 newer() { [[ $1 != "$2" && $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1) == "$1" ]]; }
-
-# apply_source TARBALL_URL VERSION LABEL: download the project and run its apply-to-installed.sh
-apply_source() {
-  local url=$1 version=$2 label=$3 src
-  # work stays global so the cleanup on exit can still see it
-  echo "Updating kirki ${installed:-?} -> $label"
-  mkdir -p "$CACHE"
-  work=$(mktemp -d "$CACHE/update.XXXXXX")
-  trap 'rm -rf "$work"' EXIT
-  curl -fsSL --max-time 300 -o "$work/src.tar.gz" "$url"
-  tar -xzf "$work/src.tar.gz" -C "$work" --no-same-owner
-  src=$(find "$work" -mindepth 2 -maxdepth 2 -name apply-to-installed.sh -printf '%h\n' | head -1)
-  [[ -n $src ]] || { echo "That download has no apply-to-installed.sh; nothing was changed."; exit 1; }
-  KIRK_VERSION=$version bash "$src/apply-to-installed.sh"
-  # where this version came from, for: grep SOURCE /etc/kirk-release
-  if grep -q '^SOURCE=' /etc/kirk-release; then sed -i "s|^SOURCE=.*|SOURCE=$label|" /etc/kirk-release
-  else echo "SOURCE=$label" >> /etc/kirk-release; fi
-  echo "kirki $version applied ($label). Restart to see everything."
-  /usr/local/bin/kirk-notify "kirki $version installed" "Restart your computer to finish updating."
+release_key() { sed -n "s/^$1=//p" "$RELEASE" 2>/dev/null | head -1; }
+installed() { release_key VERSION; }
+set_release_key() {
+  touch "$RELEASE"
+  if grep -q "^$1=" "$RELEASE"; then sed -i "s|^$1=.*|$1=$2|" "$RELEASE"; else echo "$1=$2" >> "$RELEASE"; fi
 }
 
-if [[ $mode == main ]]; then
+# The automatic update setting in effect: yes, notify or no. AUTO_UPDATE=no is the older way of saying
+# "don't install new kirki versions by yourself", which is now the same as notify.
+auto_mode() {
+  case $AUTO_SYSTEM_UPDATE in
+    no) echo no ;;
+    notify) echo notify ;;
+    *) if [[ $AUTO_UPDATE == no ]]; then echo notify; else echo yes; fi ;;
+  esac
+}
+
+# The newest published release: github.com/<repo>/releases/latest redirects to .../releases/tag/<tag>
+latest_release() {
+  local url tag
+  url=$(curl -fsSL --max-time 30 -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") \
+    || return 1
+  tag=${url##*/tag/}
+  [[ $url == */tag/* && $tag =~ $ver_re ]] || return 1
+  echo "$tag"
+}
+
+# The newest version this computer went back from, if any. Going back is restoring a snapshot from before an
+# update: the computer is then on an older version than the history's last entry, which a restore doesn't rewind.
+skip_ceiling() {
+  local cur last_to="" _t action from to _d result
+  cur=$(installed)
+  [[ -r $HIST ]] || return 0
+  while IFS=$'\t' read -r _t action from to _d result; do
+    # (an update of only the packages, from a version to itself, doesn't change what it went back from)
+    [[ $result == ok && $from != "$to" && $to =~ $ver_re && $action =~ ^(install|update|goto|main)$ ]] && last_to=$to
+  done < "$HIST"
+  if [[ -n $last_to && $cur =~ $ver_re ]] && newer "$last_to" "$cur"; then echo "$last_to"; fi
+}
+
+# When this computer was last updated (epoch seconds): kirki's history, else pacman's log.
+last_update() {
+  local t=""
+  [[ -r $HIST ]] && t=$(awk -F'\t' '$6 == "ok" && $2 ~ /^(install|update|goto|main)$/ {t = $1} END {print t}' "$HIST")
+  if [[ -z $t ]]; then
+    t=$(grep -a 'starting full system upgrade' "$R/var/log/pacman.log" 2>/dev/null | tail -1 | grep -o '^\[[^]]*\]' | tr -d '[]')
+    [[ -n $t ]] && t=$(date -d "$t" +%s 2>/dev/null)
+  fi
+  echo "${t:-}"
+}
+
+# The version automatic updates would move to now: newer than this one and not one it went back from.
+newest_installable() {
+  local tag cur ceiling
+  tag=$(latest_release) || return 3
+  cur=$(installed)
+  [[ $cur =~ $ver_re ]] && ! newer "$tag" "$cur" && return 0
+  ceiling=$(skip_ceiling)
+  [[ -n $ceiling ]] && ! newer "$tag" "$ceiling" && return 0
+  echo "$tag"
+}
+
+# ------------------------------------------------------------------------------------ while running
+S_STATE="" S_ACTION="" S_TITLE="" S_STEP="" S_STEP_NO=0 S_STEPS=0 S_RESULT="" S_STARTED="" S_FINISHED=""
+FROM="" TO="" TO_DATE=arch WORK="" SRC="" DONE=no
+
+write_status() {   # the progress file System Update reads
+  mkdir -p "$RUN" && chmod 755 "$RUN"
+  local tmp
+  tmp=$(mktemp "$RUN/.status.XXXXXX") || return 0
+  printf '%s\n' "STATE=$S_STATE" "ACTION=$S_ACTION" "TARGET=$TO" "TITLE=$S_TITLE" "STEP=$S_STEP" \
+    "STEP_NO=$S_STEP_NO" "STEPS=$S_STEPS" "RESULT=$S_RESULT" "STARTED=$S_STARTED" "FINISHED=$S_FINISHED" \
+    "PID=$$" > "$tmp"
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$STATUS"
+}
+step() { S_STEP_NO=$1; S_STEP=$2; write_status; printf '\n== %s ==\n' "$2"; }
+
+history_add() {   # history_add ACTION FROM TO ARCH_DATE RESULT
+  mkdir -p "${HIST%/*}"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%s)" "$1" "${2:--}" "${3:--}" "${4:--}" "$5" >> "$HIST"
+  chmod 644 "$HIST"
+}
+
+# Why nothing can be updated now: it would be gone once the computer restarts. Nothing if it can.
+lost_now() {
+  if [[ -e $RUN/restored ]]; then
+    echo "A snapshot was restored, and comes back when your computer restarts. Restart it first, then update."
+  elif grep -q 'timeshift-btrfs/snapshots/' "$R/proc/cmdline" 2>/dev/null; then
+    echo "Your computer is started from a snapshot, so an update would be gone when it restarts. Restore the snapshot or restart first."
+  fi
+}
+
+# begin ACTION TITLE STEPS: one update at a time; start the progress file and the log
+begin() {
+  local lost
+  lost=$(lost_now)
+  if [[ -n $lost ]]; then echo "$lost"; exit 1; fi
+  mkdir -p "$RUN" && chmod 755 "$RUN"
+  exec 9>"$LOCK"
+  if ! flock -n 9; then
+    echo "Another kirki update is running. Follow it in System Update, or: journalctl -f -u 'kirk-*update*'"
+    exit 0
+  fi
+  : > "$LOG"
+  chmod 644 "$LOG"
+  exec > >(tee -a "$LOG" 9>&-) 2>&1
+  S_STATE=running S_ACTION=$1 S_TITLE=$2 S_STEPS=$3 S_STEP_NO=0 S_STEP="Starting" S_RESULT=""
+  S_STARTED=$(date +%s) S_FINISHED=""
+  write_status
+  trap on_exit EXIT
+  trap 'exit 1' INT TERM HUP
+}
+
+on_exit() {
+  [[ -n $WORK ]] && rm -rf "$WORK"
+  [[ $DONE == yes ]] && return
+  S_STATE=failed S_FINISHED=$(date +%s)
+  [[ -n $S_RESULT ]] || S_RESULT="The update stopped unexpectedly."
+  write_status
+  history_add "$S_ACTION" "$FROM" "$TO" "$TO_DATE" failed
+  # Automatic updates (KIRK_AUTO=yes, from kirk-auto-update) that keep failing say so once per version,
+  # not every time they try again.
+  if [[ ${KIRK_AUTO:-} == yes && $(cat "$TOLD" 2>/dev/null) == "$S_ACTION $TO" ]]; then
+    echo "(Not saying again that this update didn't finish.)"
+    return
+  fi
+  "$BIN/kirk-notify" "Update didn't finish" \
+    "Open System Update to see what happened and try again." 9>&- || true
+  if [[ ${KIRK_AUTO:-} == yes ]]; then mkdir -p "${TOLD%/*}" && echo "$S_ACTION $TO" > "$TOLD"; fi
+}
+
+fail() { echo; echo "$1"; S_RESULT=$1; exit 1; }   # stop, saying why (System Update shows it)
+
+# finish RESULT [NOTIFY_TITLE NOTIFY_BODY]
+finish() {
+  echo; echo "$1"
+  S_STATE="done" S_RESULT=$1 S_FINISHED=$(date +%s) S_STEP_NO=$S_STEPS S_STEP=""
+  write_status
+  DONE=yes
+  rm -f "$TOLD"
+  # a new version that was ready (kirk-auto-update) is installed now, or this computer went back from it
+  [[ $FROM == "$TO" ]] || rm -f "$NEWEST"
+  [[ -n ${2:-} ]] && "$BIN/kirk-notify" "$2" "$3" 9>&-
+  return 0
+}
+
+wait_for_pacman() {   # another program may be installing; wait up to an hour
+  local i
+  for ((i = 0; i < 720; i++)); do
+    [[ -e $R/var/lib/pacman/db.lck ]] || return 0
+    if (( i == 0 )); then
+      S_STEP="Waiting for another program to finish installing"; write_status; echo "$S_STEP..."
+    fi
+    sleep 5
+  done
+  return 1
+}
+
+# Keep the computer from shutting down or sleeping while packages are being installed: stopping pacman
+# half way leaves a broken system.
+inhibit() {
+  if command -v systemd-inhibit >/dev/null 2>&1; then
+    systemd-inhibit --what=shutdown:sleep --who=kirki --why="Installing updates" --mode=block "$@"
+  else
+    "$@"
+  fi
+}
+
+snapshot() {   # snapshot COMMENT: a Timeshift snapshot first, on Btrfs. No apostrophes (grub-btrfs).
+  [[ $(findmnt -no FSTYPE / 2>/dev/null) == btrfs && -f $R/etc/timeshift/timeshift.json ]] || return 0
+  command -v timeshift >/dev/null 2>&1 || return 0
+  if timeshift --create --comments "$1" --tags D --scripted 9>&- >/dev/null 2>&1; then
+    touch "$R/var/lib/kirk-last-presnapshot"     # so the pacman hook doesn't take another
+    echo "Snapshot taken: $1"
+  else
+    echo "(snapshot skipped)"
+  fi
+}
+
+fetch() {   # fetch TARBALL_URL: download a copy of the project; sets SRC to its folder
+  mkdir -p "$CACHE"
+  WORK=$(mktemp -d "$CACHE/update.XXXXXX") || return 1
+  curl -fsSL --max-time 600 -o "$WORK/src.tar.gz" "$1" || return 1
+  tar -xzf "$WORK/src.tar.gz" -C "$WORK" --no-same-owner || return 1
+  SRC=$(find "$WORK" -mindepth 2 -maxdepth 2 -name apply-to-installed.sh -printf '%h\n' | head -1)
+  [[ -n $SRC ]]
+}
+apply_fetched() {   # apply_fetched VERSION [ENV...]: run the downloaded version's apply-to-installed.sh
+  local v=$1; shift
+  inhibit env KIRK_VERSION="$v" KIRK_SNAPSHOT_TAKEN=yes "$@" bash "$SRC/apply-to-installed.sh" 9>&-
+}
+
+# pacman, tried up to three times, as apply-to-installed.sh does: a mirror can stall in a big download.
+pacman_tries() {
+  local try
+  for try in 1 2 3; do
+    inhibit pacman "$@" 9>&- && return 0
+    (( try < 3 )) || break
+    echo "Trying again in a minute..."
+    sleep 60
+  done
+  return 1
+}
+
+# Once Arch no longer has gcc-libs, pacman leaves it as it is: something you built may still need it, and
+# pacman could refuse the whole update over it (apply-to-installed.sh does the same, and says more).
+LEAVE=()
+leave_gcc_libs() {
+  LEAVE=()
+  if pacman -Qq gcc-libs >/dev/null 2>&1 && ! pacman -Si gcc-libs >/dev/null 2>&1; then
+    LEAVE=(--ignore gcc-libs)
+  fi
+}
+
+system_packages() {   # the newest packages from Arch Linux ARM and Asahi ALARM
+  local k keys=()
+  pacman_tries -Sy --noconfirm || return 1
+  leave_gcc_libs
+  if [[ -z $(pacman -Qqu 2>/dev/null) ]]; then
+    pacman -Su --noconfirm "${LEAVE[@]}" 9>&-    # nothing to do, but pacman's log notes the update
+    return
+  fi
+  snapshot "Before system updates"
+  # their signing keys first, so packages signed with newer ones install
+  for k in archlinuxarm-keyring asahi-alarm-keyring; do
+    if pacman -Qqu "$k" >/dev/null 2>&1; then keys+=("$k"); fi
+  done
+  if (( ${#keys[@]} )); then pacman_tries -S --noconfirm "${keys[@]}" || return 1; fi
+  pacman_tries -Su --noconfirm "${LEAVE[@]}"
+}
+
+APPS=no
+update_apps() {   # the Flatpak apps (apps from Discover). Sets APPS=yes if any were updated.
+  command -v flatpak >/dev/null 2>&1 || return 0
+  local tmp rc
+  tmp=$(mktemp)
+  flatpak update -y --noninteractive 9>&- 2>&1 | tee "$tmp"
+  rc=${PIPESTATUS[0]}
+  if (( rc != 0 )); then
+    echo "Updating the apps failed; they keep working as they are."
+  elif ! grep -q 'Nothing to do' "$tmp"; then
+    APPS=yes
+  fi
+  rm -f "$tmp"
+}
+
+packages_fingerprint() { pacman -Q 2>/dev/null | md5sum; }
+
+# --------------------------------------------------------------------------------------------- update
+do_update() {
+  local tag ceiling target="" before offline=no note=""
+  FROM=$(installed) TO=$(installed)
+  begin update "Updating" 4
+  step 1 "Checking for a new version of kirki"
+  wait_for_pacman || fail "Another program kept the package manager busy for an hour. Try again later."
+  if tag=$(latest_release); then
+    if [[ ! $FROM =~ $ver_re ]] || newer "$tag" "$FROM"; then
+      ceiling=$(skip_ceiling)
+      if [[ -n $ceiling ]] && ! newer "$tag" "$ceiling"; then
+        echo "kirki $tag is out, but this computer went back from it, so it waits for the next version."
+        echo "To install it anyway: sudo kirk-update --goto $tag"
+      else
+        target=$tag
+      fi
+    else
+      echo "kirki $FROM is the newest version."
+    fi
+  else
+    offline=yes
+    echo "Couldn't reach GitHub to check for a new version of kirki; updating the rest."
+  fi
+
+  before=$(packages_fingerprint)
+  if [[ -n $target ]]; then
+    TO=$target S_TITLE="Updating to kirki $target"
+    step 2 "Downloading kirki $target"
+    fetch "https://github.com/$REPO/archive/refs/tags/$target.tar.gz" \
+      || fail "Couldn't download kirki $target. Check your internet connection and try again."
+    snapshot "Before kirki $target"
+    step 3 "Installing kirki $target and the newest system software"
+    apply_fetched "$target" \
+      || fail "Installing kirki $target didn't finish. Show Details says why; try again later."
+    set_release_key SOURCE "release $target"
+  else
+    step 3 "Installing the newest software from Arch Linux ARM"
+    system_packages || fail "Couldn't update the system software. Check your internet connection and try again."
+  fi
+
+  step 4 "Updating apps"
+  update_apps
+
+  history_add update "$FROM" "$TO" "$TO_DATE" ok
+  [[ $offline == yes ]] && note=" kirki couldn't check for a new version of itself, though; it tries again later."
+  if [[ -n $target ]]; then
+    touch "$RUN/restart-needed"
+    finish "kirki $target is installed. Restart your computer to finish.$note" \
+      "kirki $target installed" "Restart your computer to finish updating."
+  elif [[ $(packages_fingerprint) != "$before" ]]; then
+    touch "$RUN/restart-needed"
+    finish "Updates are installed. Restart your computer to finish.$note" \
+      "Updates installed" "Restart your computer to finish updating."
+  elif [[ $APPS == yes ]]; then
+    finish "Your apps were updated. Everything is up to date.$note" "Apps updated" "Your apps from Discover are up to date."
+  else
+    finish "Everything is up to date.$note"
+  fi
+}
+
+# ----------------------------------------------------------------------------------------------- goto
+do_goto() {
+  local v=$1
+  [[ $v =~ $ver_re ]] || { echo "Not a kirki version: '$v' (they look like 26.11.28)"; exit 2; }
+  FROM=$(installed) TO=$v
+  if [[ $FROM =~ $ver_re ]] && ! newer "$v" "$FROM"; then
+    echo "kirki $v isn't newer than what this Mac has ($FROM), and going back to a version isn't possible:"
+    echo "Arch Linux ARM only has its newest packages. Restore a snapshot instead (Kirkshell Settings > Snapshots)."
+    exit 2
+  fi
+  begin goto "Installing kirki $v" 3
+  step 1 "Downloading kirki $v"
+  wait_for_pacman || fail "Another program kept the package manager busy for an hour. Try again later."
+  fetch "https://github.com/$REPO/archive/refs/tags/$v.tar.gz" \
+    || fail "Couldn't download kirki $v. Check your internet connection and try again."
+  snapshot "Before kirki $v"
+  step 2 "Installing kirki $v and the newest system software"
+  apply_fetched "$v" || fail "Installing kirki $v didn't finish. Show Details says why; try again later."
+  set_release_key SOURCE "release $v"
+  step 3 "Finishing"
+  history_add goto "$FROM" "$TO" "$TO_DATE" ok
+  touch "$RUN/restart-needed"
+  finish "kirki $v is installed. Restart your computer to finish." \
+    "kirki $v installed" "Restart your computer to finish."
+}
+
+# ----------------------------------------------------------------------------------------------- main
+do_main() {
+  local sha version
+  FROM=$(installed) TO=""
+  begin main "Installing the newest changes" 3
+  step 1 "Downloading the newest changes"
+  wait_for_pacman || fail "Another program kept the package manager busy for an hour. Try again later."
   # the main branch's newest commit, so the download and the label match exactly
   sha=$(curl -fsSL --max-time 30 -H 'Accept: application/vnd.github.sha' \
-          "https://api.github.com/repos/$REPO/commits/main") || { echo "Couldn't reach GitHub."; exit 1; }
-  [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "GitHub gave an unexpected answer: $sha"; exit 1; }
+          "https://api.github.com/repos/$REPO/commits/main") || fail "Couldn't reach GitHub."
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || fail "GitHub gave an unexpected answer: $sha"
   # version: today's date, but never lower than what's installed
   version=$(date +%y.%m.%d)
-  [[ $installed =~ $ver_re ]] && newer "$installed" "$version" && version=$installed
-  apply_source "https://github.com/$REPO/archive/$sha.tar.gz" "$version" "main ${sha:0:7}"
-  exit 0
-fi
+  [[ $FROM =~ $ver_re ]] && newer "$FROM" "$version" && version=$FROM
+  TO=$version
+  fetch "https://github.com/$REPO/archive/$sha.tar.gz" || fail "Couldn't download the newest changes."
+  snapshot "Before kirki main ${sha:0:7}"
+  step 2 "Installing them"
+  apply_fetched "$version" \
+    || fail "Installing the newest changes didn't finish. Show Details says why."
+  set_release_key SOURCE "main ${sha:0:7}"
+  step 3 "Finishing"
+  history_add main "$FROM" "$TO" "$TO_DATE" ok
+  touch "$RUN/restart-needed"
+  finish "kirki $version (main ${sha:0:7}) is installed. Restart your computer to finish." \
+    "kirki $version installed" "Restart your computer to finish updating."
+}
 
-# The newest release: github.com/<repo>/releases/latest redirects to .../releases/tag/<tag>
-url=$(curl -fsSL --max-time 30 -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") \
-  || { echo "Couldn't reach GitHub; skipping."; exit 0; }
-tag=${url##*/tag/}
-if [[ $url != */tag/* || ! $tag =~ $ver_re ]]; then
-  echo "No kirki release found on github.com/$REPO (got '$url')."; exit 0
-fi
+# --------------------------------------------------------------------------------------- information
+do_check() {
+  local tag cur ceiling
+  cur=$(installed)
+  tag=$(latest_release) || { echo "Couldn't reach GitHub to check for a new version of kirki."; exit 1; }
+  if [[ $cur =~ $ver_re ]] && ! newer "$tag" "$cur"; then
+    echo "kirki $cur is up to date (newest version: $tag)."
+    return
+  fi
+  ceiling=$(skip_ceiling)
+  if [[ -n $ceiling ]] && ! newer "$tag" "$ceiling"; then
+    echo "kirki $tag is out, but this computer went back from it, so it isn't installed by itself."
+    echo "To install it anyway: sudo kirk-update --goto $tag"
+  else
+    echo "kirki $tag is ready (this computer has ${cur:-an unknown version}). Install it with: sudo kirk-update"
+  fi
+}
 
-applied=$(cat "$STATE" 2>/dev/null || true)
-if [[ $tag == "$applied" ]] || { [[ $installed =~ $ver_re ]] && ! newer "$tag" "$installed"; }; then
-  echo "kirki ${installed:-?} is up to date (latest release: $tag)."; exit 0
-fi
-if [[ $mode == check ]]; then
-  echo "kirki $tag is available (installed: ${installed:-unknown}). Apply it with: sudo kirk-update"
-  exit 0
-fi
+do_status() {
+  local restart=no
+  [[ -e $RUN/restart-needed ]] && restart=yes
+  # the running kernel's modules are gone once a new kernel is installed
+  [[ -d $R/usr/lib/modules && ! -d $R/usr/lib/modules/$(uname -r) ]] && restart=yes
+  printf '%s\n' \
+    "VERSION=$(installed)" \
+    "SOURCE=$(release_key SOURCE)" \
+    "AUTO=$(auto_mode)" \
+    "LAST_UPDATE=$(last_update)" \
+    "SKIP=$(skip_ceiling)" \
+    "RESTART=$restart" \
+    "FS=$(findmnt -no FSTYPE / 2>/dev/null)" \
+    "REPO=$REPO" \
+    "ARCH_MODE=yes"
+}
 
-mkdir -p "$(dirname "$STATE")"
-apply_source "https://github.com/$REPO/archive/refs/tags/$tag.tar.gz" "$tag" "release $tag"
-echo "$tag" > "$STATE"
+# pkexec kirk-update --start [--goto VERSION]: the same, as a service that outlives System Update's window
+do_start() {
+  local unit=kirk-update-now.service lost
+  lost=$(lost_now)
+  if [[ -n $lost ]]; then echo "$lost"; exit 1; fi
+  if [[ -n ${1:-} ]]; then
+    [[ $1 =~ $ver_re ]] || { echo "Not a kirki version: '$1'"; exit 2; }
+    unit="kirk-update-goto@$1.service"
+  fi
+  mkdir -p "$RUN" && chmod 755 "$RUN"
+  if ! ( flock -n 9 ) 9>"$LOCK"; then echo "An update is already running."; return 0; fi
+  # shown until the service takes over (a few seconds)
+  S_STATE=starting S_ACTION="" S_TITLE="Starting" S_STEP="Starting" S_STARTED=$(date +%s)
+  write_status
+  systemctl reset-failed "$unit" >/dev/null 2>&1 || true
+  systemctl start --no-block "$unit"
+}
+
+case ${1:-} in
+  "")       need_root; do_update ;;
+  --goto)   [[ -n ${2:-} ]] || usage; need_root; do_goto "$2" ;;
+  --main)   need_root; do_main ;;
+  --check)  do_check ;;
+  --newest) newest_installable ;;
+  --status) do_status ;;
+  --start)
+    need_root
+    case ${2:-} in
+      "") do_start ;;
+      --goto) [[ -n ${3:-} ]] || usage; do_start "$3" ;;
+      *) usage ;;
+    esac ;;
+  --auto)   exec "$BIN/kirk-auto-update" --auto ;;
+  -h|--help) usage 0 ;;
+  *) usage ;;
+esac

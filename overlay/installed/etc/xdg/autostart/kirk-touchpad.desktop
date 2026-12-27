@@ -2,5 +2,5 @@
 Type=Application
 Name=kirki touchpad setup
 Exec=/usr/local/bin/kirk-touchpad-setup
-OnlyShowIn=KDE;
+OnlyShowIn=Hyprland;
 NoDisplay=true

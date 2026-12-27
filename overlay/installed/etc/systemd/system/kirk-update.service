@@ -1,12 +1,14 @@
 [Unit]
-Description=Apply the newest kirki release
-Documentation=file:///etc/kirk-update.conf
+Description=Check for a new kirki version after a pacman upgrade
+Documentation=file:///usr/local/bin/kirk-auto-update
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/kirk-update --auto
+ExecStart=/usr/local/bin/kirk-auto-update --auto
 Nice=10
-TimeoutStartSec=2h
+IOSchedulingClass=idle
+# long enough for a slow connection; stopping pacman half way would leave a broken system
+TimeoutStartSec=12h
 Environment=HOME=/root

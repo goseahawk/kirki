@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>kirkus</vendor>
+  <action id="org.kirkus.snapshots.list">
+    <description>See the system's snapshots</description>
+    <message>Authentication is required to see the system's snapshots</message>
+    <icon_name>document-open-recent</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/kirk-snapshots</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">list</annotate>
+  </action>
+  <action id="org.kirkus.snapshots.take">
+    <description>Take a snapshot of the system</description>
+    <message>Authentication is required to take a snapshot of the system</message>
+    <icon_name>document-open-recent</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/kirk-snapshots</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">take</annotate>
+  </action>
+  <action id="org.kirkus.snapshots.delete">
+    <description>Delete a snapshot of the system</description>
+    <message>Authentication is required to delete a snapshot of the system</message>
+    <icon_name>document-open-recent</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/kirk-snapshots</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">delete</annotate>
+  </action>
+  <action id="org.kirkus.snapshots.restore">
+    <description>Restore a snapshot of the system</description>
+    <message>Authentication is required to restore a snapshot of the system</message>
+    <icon_name>document-open-recent</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/kirk-snapshots</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">restore</annotate>
+  </action>
+  <action id="org.kirkus.snapshots.schedule">
+    <description>Change how often snapshots of the system are taken</description>
+    <message>Authentication is required to change how often snapshots of the system are taken</message>
+    <icon_name>document-open-recent</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/bin/kirk-snapshots</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">schedule</annotate>
+  </action>
+</policyconfig>

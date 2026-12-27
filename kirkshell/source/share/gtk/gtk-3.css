@@ -1,0 +1,108 @@
+/* Kirkshell's look for GTK 3 apps that draw their own title bar, on top of
+ * KDE's Breeze theme and the colors KDE's helper writes for them (colors.css,
+ * the names ending in _breeze). Apps read it through
+ * ~/.config/gtk-3.0/kirkshell.css while Kirkshell runs (bin/kirkshell-gtk). */
+
+/* Window buttons as on Kirkshell's own title bars (hypr/kirkshell/windows.lua):
+ * round, 16 px and 8 px apart (header bars put 6 px between them), close in
+ * the accent color. In the pictures "success" is the sign and "warning" the
+ * circle. They are on the button itself, and the icon theme's icon is moved
+ * away, as Chrome (with its GTK theme) shows only what is on the button. */
+headerbar button.titlebutton,
+.titlebar button.titlebutton {
+  min-width: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 4px 1px;
+  border: none;
+  box-shadow: none;
+  color: @theme_titlebar_foreground_breeze;
+  background-color: transparent;
+  background-size: 16px 16px;
+  background-position: center;
+  background-repeat: no-repeat;
+  -gtk-icon-palette: success @theme_titlebar_foreground_breeze,
+                     warning mix(@theme_titlebar_background_breeze, @theme_titlebar_foreground_breeze, 0.1);
+}
+
+headerbar button.titlebutton:hover,
+.titlebar button.titlebutton:hover {
+  -gtk-icon-palette: success @theme_titlebar_foreground_breeze,
+                     warning mix(@theme_titlebar_background_breeze, @theme_titlebar_foreground_breeze, 0.2);
+}
+
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.close {
+  -gtk-icon-palette: success @theme_selected_fg_color_breeze,
+                     warning @theme_button_decoration_focus_breeze;
+}
+
+headerbar button.titlebutton.close:hover,
+.titlebar button.titlebutton.close:hover {
+  -gtk-icon-palette: success @theme_selected_fg_color_breeze,
+                     warning mix(@theme_button_decoration_focus_breeze, @theme_selected_fg_color_breeze, 0.15);
+}
+
+headerbar button.titlebutton:backdrop,
+headerbar button.titlebutton.close:backdrop,
+.titlebar button.titlebutton:backdrop,
+.titlebar button.titlebutton.close:backdrop {
+  -gtk-icon-palette: success @theme_titlebar_foreground_backdrop_breeze,
+                     warning mix(@theme_titlebar_background_breeze, @theme_titlebar_foreground_breeze, 0.1);
+}
+
+headerbar button.titlebutton.minimize,
+.titlebar button.titlebutton.minimize {
+  background-image: -gtk-recolor(url("minimize-symbolic.svg"));
+}
+
+headerbar button.titlebutton.maximize,
+.titlebar button.titlebutton.maximize {
+  background-image: -gtk-recolor(url("maximize-symbolic.svg"));
+}
+
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.close {
+  background-image: -gtk-recolor(url("close-symbolic.svg"));
+}
+
+headerbar button.titlebutton image,
+.titlebar button.titlebutton image {
+  -gtk-icon-transform: translate(-99px, -99px);
+}
+
+/* Links, checks and sliders keep their colors in windows in the background,
+ * where Breeze makes them almost as dark as what is behind them */
+button:link > label:backdrop,
+button:visited > label:backdrop,
+*:link:backdrop,
+*:link:backdrop:hover,
+button:backdrop:link,
+button:backdrop:visited {
+  color: @link_color_breeze;
+}
+
+check:checked:backdrop:not(:disabled),
+check:indeterminate:backdrop:not(:disabled),
+radio:checked:backdrop:not(:disabled),
+radio:indeterminate:backdrop:not(:disabled) {
+  background-color: alpha(@theme_button_decoration_hover_breeze, 0.33);
+  border-color: @theme_button_decoration_hover_breeze;
+}
+
+progressbar:backdrop:not(:disabled) progress,
+scale:not(:disabled) highlight:backdrop {
+  background: linear-gradient(alpha(@theme_button_decoration_hover_breeze, 0.5), alpha(@theme_button_decoration_hover_breeze, 0.5)),
+              linear-gradient(@theme_bg_color_breeze, @theme_bg_color_breeze);
+  border-color: @theme_button_decoration_hover_breeze;
+}
+
+placessidebar row:backdrop:selected {
+  color: @theme_unfocused_selected_fg_color_breeze;
+}
+
+/* Gray words, a little stronger to be easy to read (Breeze has 0.5) */
+.dim-label,
+headerbar .subtitle {
+  opacity: 0.65;
+}

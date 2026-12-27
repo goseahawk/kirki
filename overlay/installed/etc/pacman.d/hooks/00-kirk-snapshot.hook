@@ -10,7 +10,8 @@ Target = mkinitcpio
 Target = systemd
 Target = grub
 Target = mesa
-Target = plasma-desktop
+Target = hyprland
+Target = quickshell
 
 [Action]
 Description = Timeshift snapshot before system-critical upgrade...

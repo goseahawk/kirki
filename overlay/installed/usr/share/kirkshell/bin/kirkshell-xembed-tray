@@ -1,0 +1,74 @@
+#!/bin/bash
+# Tray icons of older apps: apps that still put their icon in the tray the
+# X11 way (XEmbed) get it into the panel through a small program,
+# tray/xembed-tray.c, built here: the first time, and again when a Kirkshell
+# update changes it.
+#
+#   kirkshell-xembed-tray [-v]   build it if needed, then run it (the session
+#                                does this; -v says what it's doing)
+#   kirkshell-xembed-tray build  just build it if needed
+#   kirkshell-xembed-tray status say whether it's ready
+
+set -u
+
+KIRKSHELL_DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+SRC=$KIRKSHELL_DIR/tray/xembed-tray.c
+DIR=${XDG_STATE_HOME:-$HOME/.local/state}/kirkshell/xembed-tray
+BIN=$DIR/kirkshell-xembed-tray
+LIBS=(xcb xcb-composite xcb-damage xcb-randr xcb-shape xcb-xfixes xcb-xtest libsystemd)
+
+source_id() { sha256sum < "$SRC" | cut -c1-16; }
+
+up_to_date() {
+    [ -r "$SRC" ] && [ -x "$BIN" ] && [ -f "$DIR/version" ] && [ "$(cat "$DIR/version")" = "$(source_id)" ]
+}
+
+build() {
+    if [ ! -r "$SRC" ]; then
+        echo "Older apps' tray icons: $SRC is missing; run: kirkshell update" >&2
+        return 1
+    fi
+    up_to_date && return 0
+    if ! command -v cc >/dev/null || ! command -v pkg-config >/dev/null; then
+        echo "Older apps' tray icons need a compiler. Install it with:  sudo pacman -S --needed gcc pkgconf" >&2
+        return 1
+    fi
+    mkdir -p "$DIR" || return 1
+
+    # One build at a time (the lock goes with this subshell)
+    (
+        flock 9
+        up_to_date && exit 0
+        if ! flags=$(pkg-config --cflags --libs "${LIBS[@]}" 2>"$DIR/build.log"); then
+            echo "Older apps' tray icons: files needed to build them are missing. See $DIR/build.log" >&2
+            exit 1
+        fi
+        # shellcheck disable=SC2086 # the flags are words
+        if ! nice -n 10 cc -O2 -o "$BIN.new" "$SRC" $flags >> "$DIR/build.log" 2>&1 || [ ! -s "$BIN.new" ]; then
+            echo "Older apps' tray icons: the build failed. What went wrong is in $DIR/build.log:" >&2
+            tail -n 15 "$DIR/build.log" >&2
+            exit 1
+        fi
+        # Replace the old one in one step (a running one keeps its copy)
+        mv -f "$BIN.new" "$BIN" && source_id > "$DIR/version"
+    ) 9>"$DIR/.lock"
+}
+
+case ${1:-} in
+    build)
+        build && echo "Older apps' tray icons: ready" ;;
+    status)
+        if up_to_date; then echo "Older apps' tray icons: ready"
+        else echo "Older apps' tray icons: not built yet (kirkshell tray build)"; exit 1; fi ;;
+    ""|-v)
+        if ! build; then
+            # 3: it can't be built, so starting again won't help (the
+            # session leaves it at that); an older build is better than none
+            [ -x "$BIN" ] || exit 3
+            echo "Older apps' tray icons: using the last version that built" >&2
+        fi
+        exec "$BIN" "$@" ;;
+    *)
+        echo "Usage: kirkshell-xembed-tray [-v | build | status]" >&2
+        exit 2 ;;
+esac

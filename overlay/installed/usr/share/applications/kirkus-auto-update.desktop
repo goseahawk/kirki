@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Exec=/usr/local/bin/kirk-auto-update-settings
+Exec=/usr/local/bin/kirk-system-update
 Icon=system-software-update
 Name=System Update
-Comment=Update the system automatically every week, or turn that off
-Keywords=update;updates;automatic;upgrade;pacman;weekly;
+Comment=Update kirki now, or choose automatic updates
+Keywords=update;updates;automatic;upgrade;pacman;weekly;rollback;go back;version;
 Categories=Settings;System;
-X-KDE-Keywords=update,updates,automatic,upgrade,pacman,weekly
+X-KDE-Keywords=update,updates,automatic,upgrade,pacman,weekly,rollback,go back,version

@@ -6,12 +6,12 @@
   "logo": {
     "type": "file",
     "source": "/usr/share/kirkus/fastfetch-logo.txt",
-    // $1 = Marigold bird, $2 = Bone (raw ANSI truecolour: 38;2;R;G;B)
-    "color": { "1": "38;2;242;169;59", "2": "38;2;243;239;230" },
+    // $1 = the bird in purple, $2 = Bone (raw ANSI truecolour: 38;2;R;G;B)
+    "color": { "1": "38;2;155;110;243", "2": "38;2;243;239;230" },
     "padding": { "top": 1, "left": 1, "right": 3 }
   },
   "display": {
-    "color": { "keys": "38;2;242;169;59", "title": "38;2;243;239;230" }
+    "color": { "keys": "38;2;178;148;247", "title": "38;2;243;239;230" }
   },
   "modules": [
     "title", "separator",

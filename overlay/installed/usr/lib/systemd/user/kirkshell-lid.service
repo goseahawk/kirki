@@ -1,0 +1,16 @@
+[Unit]
+Description=Kirkshell: the computer stays awake with the lid closed while a monitor is in use
+Documentation=https://github.com/goseahawk/Kirkshell
+# Started and stopped by Kirkshell's Hyprland settings (hypr/kirkshell/displays.lua)
+# as monitors come and go, from the moment Hyprland starts, so it doesn't wait
+# for the rest of the session. It stops when the session ends, but only lets
+# go of the lid once the login screen has a monitor on (bin/kirkshell-lid).
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/share/kirkshell/bin/kirkshell-lid
+# Only the script is told to stop: it holds the lid while it waits (up to a
+# minute), and anything left is stopped once it is done
+KillMode=mixed
+TimeoutStopSec=90
+Slice=background.slice

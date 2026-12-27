@@ -9,5 +9,6 @@ Type=oneshot
 ExecStart=/usr/local/bin/kirk-auto-update --auto
 Nice=10
 IOSchedulingClass=idle
-TimeoutStartSec=3h
+# long enough for a slow connection; stopping pacman half way would leave a broken system
+TimeoutStartSec=12h
 Environment=HOME=/root

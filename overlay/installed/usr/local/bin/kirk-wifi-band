@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+# kirk-wifi-band: keeps Wi-Fi off 2.4 GHz where that makes Bluetooth sound cut out. Bluetooth is on 2.4 GHz itself, and
+# on many computers one chip does both (Macs above all): with Wi-Fi there too, headphones miss some of the sound.
+#
+#   kirk-wifi-band auto        While Bluetooth headphones or a speaker are connected, moves Wi-Fi from 2.4 to 5 GHz, if
+#                              the network it's on is in reach there as well. As root: kirk-wifi-band@.service runs it
+#                              as a Bluetooth device connects (udev's 90-kirk-wifi-band.rules) and as Wi-Fi does
+#                              (90-kirk-wifi-band, NetworkManager's dispatcher). Nothing runs in between, except where
+#                              5 GHz is only out of reach just now: then it looks again after a while
+#                              (kirk-wifi-band.timer), as long as the headphones are connected.
+#   kirk-wifi-band 5 UUID      This saved network is only used on 5 GHz from now on. If it's in use, joins it again so;
+#                              if that doesn't work, it's as it was. Exits with 3 if it isn't in reach on 5 GHz here:
+#                              then it's only joined so the next time.
+#   kirk-wifi-band any UUID    ...and on any band again. (Kirkshell Settings > Network has a switch for these two.)
+#
+# "auto" doesn't change the saved network, only the connection it has now. So out of reach of 5 GHz, NetworkManager
+# joins it on 2.4 GHz again by itself, after 20 seconds or so. It leaves alone:
+#   - networks with a band, an access point or a channel somebody chose (the switch above, say);
+#   - networks that aren't joined automatically: they wouldn't come back by themselves;
+#   - networks that need somebody to give the password, and Wi-Fi with a VPN on it: joining again ends both;
+#   - where 5 GHz is weak (ENOUGH), so that Wi-Fi doesn't get worse for it;
+#   - for an hour, networks it couldn't join on 5 GHz (the second time, for a day), and those it has moved MOVES times
+#     in the last hour: something else moves them back.
+#
+# For testing only: KIRK_TEST_ROOT (a folder standing in for /) and KIRK_TEST_BIN (a folder with stand-ins for nmcli,
+# busctl, systemctl and kirk-notify).
+import collections
+import contextlib
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+ROOT = os.environ.get("KIRK_TEST_ROOT", "")
+BIN = os.environ.get("KIRK_TEST_BIN", "/usr/local/bin")
+STATE = ROOT + "/run/kirkus/wifi-band"              # a file for each network it has moved: when, and how that went
+TOLD = ROOT + "/var/lib/kirkus/wifi-band-told"      # there once it has said what it does
+BAND, CHANNEL = "802-11-wireless.band", "802-11-wireless.channel"
+FIVE = range(4900, 5925)        # MHz (6 GHz comes after it, and is a band of its own to NetworkManager)
+ENOUGH = 50                     # percent: about -70 dBm
+MOVES = 5
+AWAY = 3                        # the exit status for "not in reach on 5 GHz"
+# Bluetooth's numbers for what plays sound: Audio Sink, Headset, Hands-Free, LE Audio's Audio Stream Control, and
+# hearing aids (ASHA)
+SOUND = ("0000110b-", "00001108-", "0000111e-", "0000184e-", "0000fdf0-")
+ENV = dict(os.environ, LC_ALL="C.UTF-8", PATH=BIN + ":" + os.environ.get("PATH", "/usr/bin"))
+
+Point = collections.namedtuple("Point", "used name mhz signal path secured")
+Wifi = collections.namedtuple("Wifi", "device state uuid")
+
+
+class Problem(Exception):
+    """A command that failed, with what it said"""
+
+
+def run(*command):
+    done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", env=ENV)
+    if done.returncode:
+        # (nmcli can have a warning before the error, and has a hint after it)
+        said = done.stderr.strip().splitlines() or [f"{command[0]} failed ({done.returncode})"]
+        raise Problem(next((line for line in said if line.startswith("Error: ")), said[-1]).removeprefix("Error: "))
+    return done.stdout
+
+
+def nmcli(fields, *command):
+    """nmcli's answer, a list of rows. (Only for fields that never have a ":" in them.)"""
+    return [line.split(":") for line in run("nmcli", "-t", "-f", fields, *command).splitlines() if line]
+
+
+def bluetooth_sound():
+    """Whether Bluetooth headphones, or a speaker, are connected"""
+    try:
+        answer = json.loads(run("busctl", "--json=short", "--auto-start=no", "call", "org.bluez", "/",
+                                "org.freedesktop.DBus.ObjectManager", "GetManagedObjects"))
+    except Problem:
+        return False        # Bluetooth isn't running
+    for parts in answer["data"][0].values():
+        device = {name: value["data"] for name, value in parts.get("org.bluez.Device1", {}).items()}
+        if device.get("Connected") and (device.get("Icon", "").startswith("audio-")
+                                        or any(number.startswith(SOUND) for number in device.get("UUIDs", []))):
+            return True
+    return False
+
+
+def wifis():
+    """The Wi-Fi devices, and the network each is on or joining"""
+    rows = nmcli("DEVICE,TYPE,STATE,CON-UUID", "device", "status")
+    return [Wifi(device, state, uuid) for device, kind, state, uuid in rows if kind == "wifi"]
+
+
+def points(device, rescan):
+    """The access points around: what's known (rescan "no"), or after looking around ("yes")"""
+    rows = nmcli("IN-USE,SSID-HEX,FREQ,SIGNAL,DBUS-PATH,SECURITY", "device", "wifi", "list", "ifname", device,
+                 "--rescan", rescan)
+    return [Point(used == "*", name, int(freq.split()[0]), int(signal), path, security != "")
+            for used, name, freq, signal, path, security in rows]
+
+
+def mhz(device):
+    """Where Wi-Fi is, or 0 if there's no telling"""
+    return next((p.mhz for p in points(device, "no") if p.used), 0)
+
+
+def seen(point):
+    """When this access point was last there, in seconds since the computer started"""
+    try:
+        return int(run("busctl", "get-property", "org.freedesktop.NetworkManager", point.path,
+                       "org.freedesktop.NetworkManager.AccessPoint", "LastSeen").split()[1])
+    except Problem:
+        return 0        # just gone
+
+
+def on_5(device, least):
+    """The network in use, on 5 GHz: its signal in percent (0: not in reach), and whether it has 5 GHz at all"""
+    signal, known = 0, False
+    for _ in range(2):      # (looking around once can miss some)
+        start = time.clock_gettime(time.CLOCK_BOOTTIME) - 2
+        around = points(device, "yes")
+        names = {(p.name, p.secured) for p in around if p.used}
+        same = [p for p in around if p.mhz in FIVE and (p.name, p.secured) in names]
+        known = known or bool(same)
+        # (NetworkManager goes on listing one that's gone, for a few minutes)
+        signal = max((p.signal for p in same if seen(p) >= start), default=0)
+        if signal >= least:
+            break
+    return signal, known
+
+
+def past(uuid):
+    """What it has done with this network since the computer started: [(how many seconds ago, "moved" or "failed")]"""
+    try:
+        with open(f"{STATE}/{uuid}", encoding="utf-8") as f:
+            return [(time.time() - int(when), how) for when, how in map(str.split, f)]
+    except OSError:
+        return []
+
+
+def leave_alone(uuid):
+    """Why "auto" shouldn't touch this network, if it shouldn't"""
+    out = run("nmcli", "-t", "-f", "connection.autoconnect,802-11-wireless,802-11-wireless-security,802-1x",
+              "connection", "show", "uuid", uuid)
+    saved = dict(line.split(":", 1) for line in out.splitlines() if ":" in line)
+    if saved.get("802-11-wireless.mode", "") not in ("", "infrastructure"):
+        return "it isn't an ordinary network"
+    if saved.get(BAND) or saved.get("802-11-wireless.bssid") or saved.get(CHANNEL, "0") not in ("", "0"):
+        return "somebody chose where it is"
+    if saved.get("connection.autoconnect") == "no":
+        return "it isn't joined automatically"
+    # (a password's flags: 1, a program of the desktop keeps it; 2, nothing does)
+    flags = [value.split()[0] for name, value in saved.items() if name.endswith("-flags") and value[:1].isdigit()]
+    if any(int(value) & 3 for value in flags):
+        return "NetworkManager doesn't have its password"
+    if ["vpn"] in nmcli("TYPE", "connection", "show", "--active"):
+        return "there's a VPN on it"
+    failed = [ago for ago, how in past(uuid) if how == "failed" and 0 <= ago < 86400]
+    if len(failed) > 1 or any(ago < 3600 for ago in failed):
+        return "it didn't work on 5 GHz"
+    if sum(0 <= ago < 3600 for ago, _ in past(uuid)) >= MOVES:
+        return "it doesn't stay on 5 GHz"
+    return ""
+
+
+def join(wifi):
+    run("nmcli", "--wait", "30", "connection", "up", "uuid", wifi.uuid, "ifname", wifi.device)
+
+
+def move(wifi, band):
+    """Joins the network again, on 5 GHz ("a") or 2.4 GHz ("bg"). Whether that worked."""
+    # The band is only there while it joins: NetworkManager keeps to it until the connection ends, and after that goes
+    # by the network as it was saved. (--temporary: the file it's saved in isn't touched. Put back before it has
+    # joined, NetworkManager stops joining: "The connection was modified since activation".)
+    change = ("nmcli", "connection", "modify", "--temporary", "uuid", wifi.uuid, BAND)
+    run(*change, band)
+    try:
+        join(wifi)
+        return True
+    except Problem as problem:
+        print(f"{wifi.device}, band {band}: {problem}")
+        return False
+    finally:
+        run(*change, "")
+
+
+def auto():
+    for wifi in wifis() if bluetooth_sound() else []:
+        if wifi.state != "connected" or not 0 < mhz(wifi.device) < 3000:
+            continue
+        say = f"There's Bluetooth sound, and {wifi.device} is on 2.4 GHz:"
+        why_not = leave_alone(wifi.uuid)
+        if why_not:
+            print(say, "left there,", why_not)
+            continue
+        signal, known = on_5(wifi.device, ENOUGH)
+        if signal < ENOUGH:
+            print(say, f"left there, the signal on 5 GHz is {signal}%")
+            if known or past(wifi.uuid):        # (it does have 5 GHz)
+                run("systemctl", "restart", "--no-block", "kirk-wifi-band.timer")
+            continue
+        moved = move(wifi, "a")
+        with open(f"{STATE}/{wifi.uuid}", "a", encoding="utf-8") as f:
+            f.write(f"{int(time.time())} {'moved' if moved else 'failed'}\n")
+        if not moved:
+            print(say, "couldn't move to 5 GHz")
+            # Back to where it was: left to itself, NetworkManager could try the same again, and give up. (Not if
+            # somebody has picked another network by now.)
+            if any(now.device == wifi.device and now.uuid in ("", wifi.uuid) for now in wifis()):
+                move(wifi, "bg")
+            continue
+        print(say, "moved to 5 GHz")
+        if not os.path.exists(TOLD):
+            run(BIN + "/kirk-notify", "Wi-Fi moved to 5 GHz", "On 2.4 GHz, it can make Bluetooth sound cut out. "
+                "While headphones or a speaker are connected, kirki uses 5 GHz if your network has it.")
+            with open(TOLD, "w", encoding="utf-8"):
+                pass
+
+
+def choose(uuid, only_5):
+    """The switch in Settings. Returns the exit status."""
+    if not only_5:
+        run("nmcli", "connection", "modify", "uuid", uuid, BAND, "")
+        return 0
+    run("nmcli", "connection", "modify", "uuid", uuid, BAND, "a", CHANNEL, "")     # (a channel is one band's)
+    for wifi in wifis():
+        if (wifi.state, wifi.uuid) == ("connected", uuid):
+            if not on_5(wifi.device, 1)[0]:
+                return AWAY
+            try:
+                join(wifi)      # (even on 5 GHz: until it's joined again, it could still go to 2.4 GHz)
+            except Problem as problem:
+                run("nmcli", "connection", "modify", "uuid", uuid, BAND, "")
+                move(wifi, "bg")
+                sys.exit(f"It couldn't be joined on 5 GHz, so 2.4 GHz stays on. ({problem})")
+    return 0
+
+
+@contextlib.contextmanager
+def one_at_a_time():
+    """Waits for another kirk-wifi-band: "auto" changes a network for a moment, just when it may be switched"""
+    if os.geteuid() == 0:
+        os.makedirs(STATE, exist_ok=True)
+        open(STATE + "/lock", "a", encoding="utf-8").close()
+    try:
+        lock = open(STATE + "/lock", encoding="utf-8")
+    except FileNotFoundError:       # "auto" hasn't run yet
+        yield
+        return
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def main():
+    asked = sys.argv[1:]
+    try:
+        if asked == ["auto"]:
+            with one_at_a_time():
+                auto()
+        elif len(asked) == 2 and asked[0] in ("5", "any") and re.fullmatch(r"[0-9a-fA-F-]{36}", asked[1]):
+            with one_at_a_time():
+                sys.exit(choose(asked[1], asked[0] == "5"))
+        else:
+            sys.exit("usage: kirk-wifi-band auto | 5 UUID | any UUID")
+    except Problem as problem:
+        sys.exit(str(problem))
+
+
+main()

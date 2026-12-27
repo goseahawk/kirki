@@ -1,0 +1,9 @@
+[Unit]
+Description=Kirkshell: try again to get the title bars ready, if that failed
+Documentation=https://github.com/goseahawk/Kirkshell
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=1h
+OnUnitActiveSec=1h
+Unit=kirkshell-titlebars.service

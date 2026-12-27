@@ -2,3 +2,8 @@
 # Konsole → Settings → Manage Profiles; your choice goes in ~/.config/konsolerc.
 [Desktop Entry]
 DefaultProfile=kirkus.profile
+
+# Konsole's first start would otherwise note down "no color scheme" for the account, and be light in a
+# dark desktop (it's meant to clean up settings from before 2022, which new accounts don't have)
+[General]
+ConfigVersion=1

@@ -1,0 +1,349 @@
+#!/bin/bash
+# kirkshell: small helper for the Kirkshell desktop.
+#   kirkshell lock | logout | launcher | overview | restart | reload
+#   kirkshell screenshot region|window|screen
+#   kirkshell brightness up|down     kirkshell kbd-brightness up|down
+#   kirkshell settings [PAGE]  (displays, sound, network, bluetooth, printers,
+#       power, notifications, appearance, touchpad, mouse, keyboard, desktop,
+#       windows, apps, startup, users, region, datetime or about)
+#   kirkshell terminal [COMMAND...]  kirkshell files [FOLDER]
+#   kirkshell titlebars build|rebuild|status
+#   kirkshell tray build|status   (older apps' tray icons)
+#   kirkshell login-screen on|off (one like the lock screen, or the earlier one)
+#   kirkshell check      (Hyprland checks Kirkshell's settings and yours)
+#   kirkshell update | uninstall | version
+
+KIRKSHELL_DIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+SHELL_DIR="$KIRKSHELL_DIR/quickshell"
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/kirkshell"
+# (the tests use made-up ones)
+SYS=${KIRKSHELL_SYS:-/sys}
+PROC=${KIRKSHELL_PROC:-/proc}
+
+ipc() { qs ipc -p "$SHELL_DIR" call "$@" >/dev/null 2>&1; }
+
+notify() {   # notify ICON TITLE BODY
+    notify-send -a Kirkshell -i "$1" "$2" "$3" 2>/dev/null
+}
+
+# The accent color, as rrggbb (as the shell works it out, quickshell/common/Theme.qml)
+accent_color() {
+    local key c
+    for key in "General AccentColor" "Colors:Selection BackgroundNormal"; do
+        c=$(kreadconfig6 --file kdeglobals --group "${key% *}" --key "${key#* }" 2>/dev/null)
+        if [[ $c =~ ^#([0-9a-fA-F]{6})$ ]]; then
+            echo "${BASH_REMATCH[1]}"
+            return
+        elif [[ $c =~ ^([0-9]{1,3}),([0-9]{1,3}),([0-9]{1,3})(,[0-9]+)?$ ]]; then
+            printf '%02x%02x%02x\n' "$((10#${BASH_REMATCH[1]}))" "$((10#${BASH_REMATCH[2]}))" "$((10#${BASH_REMATCH[3]}))"
+            return
+        fi
+    done
+    echo 9b6ef3
+}
+
+screenshot() {
+    local mode=${1:-region} dir file geometry json
+    dir=$(xdg-user-dir PICTURES 2>/dev/null)
+    [ -n "$dir" ] && [ "$dir" != "$HOME" ] || dir="$HOME/Pictures"
+    dir="$dir/Screenshots"
+    mkdir -p "$dir"
+    file="$dir/Screenshot_$(date +%Y%m%d_%H%M%S).png"
+    case $mode in
+        region)
+            geometry=$(slurp -d -b 16171b66 -c "$(accent_color)ff" -s 00000000 -w 2) || exit 0
+            grim -g "$geometry" "$file" ;;
+        window)
+            # (Meta+Print says where the window is, with its title bar)
+            geometry=${2:+$2 $3}
+            if [ -z "$geometry" ]; then
+                json=$(hyprctl -j activewindow | tr -d ' \n\t')
+                geometry=$(printf '%s' "$json" | sed -n 's/.*"at":\[\(-\{0,1\}[0-9]*\),\(-\{0,1\}[0-9]*\)\],"size":\[\([0-9]*\),\([0-9]*\)\].*/\1,\2 \3x\4/p')
+            fi
+            if [ -n "$geometry" ]; then grim -g "$geometry" "$file"; else grim "$file"; fi ;;
+        screen)
+            local output
+            output=$(hyprctl -j activeworkspace | tr -d ' \n\t' | sed -n 's/.*"monitor":"\([^"]*\)".*/\1/p')
+            if [ -n "$output" ]; then grim -o "$output" "$file"; else grim "$file"; fi ;;
+        *) echo "kirkshell screenshot region|window|screen" >&2; exit 2 ;;
+    esac || { notify dialog-error "Screenshot failed" "Could not take the screenshot."; exit 1; }
+    wl-copy --type image/png < "$file"
+    (
+        action=$(notify-send -a Screenshot -i "$file" -A open=Open -A folder="Show in Folder" \
+            "Screenshot saved" "Saved to ${file/#$HOME/\~} and copied to the clipboard." 2>/dev/null)
+        case $action in
+            open) xdg-open "$file" ;;
+            folder) files --select "$file" ;;
+        esac
+    ) >/dev/null 2>&1 &
+}
+
+brightness() {   # brightness [device-args...] up|down|set N
+    local args=() step=5% out
+    while [ $# -gt 1 ]; do args+=("$1"); shift; done
+    case $1 in
+        up) out=$(brightnessctl -m -e4 -n2 "${args[@]}" set "$step+") ;;
+        down) out=$(brightnessctl -m -e4 -n2 "${args[@]}" set "$step-") ;;
+        *) echo "kirkshell brightness up|down" >&2; exit 2 ;;
+    esac || exit 1
+    # device,class,current,percent,max
+    printf '%s\n' "$out" | head -1 | cut -d, -f4 | tr -d '%'
+}
+
+# A number, true/false or word from Kirkshell's settings.json, or DEFAULT
+setting() {   # setting KEY DEFAULT
+    local v
+    v=$(sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\{0,1\}\([A-Za-z0-9._-]*\).*/\1/p' \
+        "$CONFIG/settings.json" 2>/dev/null | head -n 1)
+    printf '%s\n' "${v:-$2}"
+}
+
+# A time in seconds from settings.json (0: never)
+seconds() {   # seconds KEY DEFAULT
+    local v
+    v=$(setting "$1" "$2")
+    [[ $v =~ ^[0-9]+$ ]] || v=$2
+    printf '%s\n' "$((10#$v))"
+}
+
+# Is the computer running on its battery? Only when it has mains power
+# and that is unplugged.
+on_battery() {
+    local supply none=1
+    for supply in "$SYS"/class/power_supply/*; do
+        [ "$(cat "$supply/type" 2>/dev/null)" = Mains ] || continue
+        none=0
+        [ "$(cat "$supply/online" 2>/dev/null)" = 1 ] && return 1
+    done
+    return $none
+}
+
+# Does the computer have a lid?
+has_lid() {
+    local state
+    for state in "$PROC"/acpi/button/lid/*/state; do
+        [ -e "$state" ] && return 0
+    done
+    return 1
+}
+
+# Is the lid closed with no monitor on, and the computer on its battery?
+# Kirkshell keeps it awake then if a monitor went away while the lid was
+# closed (hypr/kirkshell/displays.lua); this puts it to sleep, unless logind
+# is set to do nothing when the lid closes.
+lid_alone() {
+    local monitors
+    grep -qs closed "$PROC"/acpi/button/lid/*/state || return 1
+    on_battery || return 1
+    case $(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+        org.freedesktop.login1.Manager HandleLidSwitch 2>/dev/null) in
+        *'"ignore"'* | *'"lock"'*) return 1 ;;
+    esac
+    # the screens Hyprland has on: none but the laptop's own (and none that
+    # only exist inside Hyprland)
+    monitors=$(hyprctl monitors 2>/dev/null) || return 1
+    ! printf '%s\n' "$monitors" | sed -n 's/^Monitor \([^ ]*\) (ID .*/\1/p' |
+        grep -Eqv '^(eDP|LVDS|DSI)|^FALLBACK$|^HEADLESS'
+}
+
+# hypridle's settings, from Kirkshell Settings > Power
+idle_config() {
+    local lock off battery plugged first dim
+    lock=$(seconds lockAfter 300)
+    off=$(seconds screenOffAfter 600)
+    battery=$(seconds sleepOnBattery 900)
+    plugged=$(seconds sleepPluggedIn 0)
+    cat <<'EOF'
+# Kirkshell: what happens when you leave the computer alone, as set in
+# Kirkshell Settings > Power. To use your own settings instead, save this
+# ("kirkshell idle config" prints it) as ~/.config/kirkshell/hypridle.conf,
+# edit that, and log out and in.
+
+general {
+    lock_cmd = kirkshell lock                  # "loginctl lock-session", Meta+L, ...
+    unlock_cmd = kirkshell unlock
+    before_sleep_cmd = loginctl lock-session   # lock before the computer sleeps
+    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })'
+    inhibit_sleep = 3                          # wait for the lock screen before sleeping
+}
+EOF
+    # Dim the screen half a minute before it locks or turns off
+    first=$lock
+    if [ "$off" -gt 0 ] && { [ "$first" -eq 0 ] || [ "$off" -lt "$first" ]; }; then first=$off; fi
+    if [ "$(setting dimScreen true)" != false ] && [ "$first" -gt 0 ]; then
+        dim=$((first - 30))
+        [ "$dim" -ge $((first / 2)) ] || dim=$((first / 2))
+        printf '\n# Dim the screen\nlistener {\n    timeout = %s\n    on-timeout = kirkshell idle dim\n    on-resume = kirkshell idle undim\n}\n' "$dim"
+    fi
+    [ "$lock" -gt 0 ] &&
+        printf '\n# Lock the screen\nlistener {\n    timeout = %s\n    on-timeout = loginctl lock-session\n}\n' "$lock"
+    [ "$off" -gt 0 ] &&
+        printf '\n# Turn the screen off\nlistener {\n    timeout = %s\n    on-timeout = %s\n    on-resume = %s\n}\n' "$off" \
+            "hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'" "hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'"
+    # (looking again every minute while it is left alone, in case it is
+    # plugged in or unplugged in the meantime)
+    [ "$battery" -gt 0 ] &&
+        printf '\n# Sleep on battery\nlistener {\n    timeout = %s\n    condition_cmd = kirkshell idle on-battery\n    condition_retry = 60\n    on-timeout = systemctl suspend\n}\n' "$battery"
+    [ "$plugged" -gt 0 ] &&
+        printf '\n# Sleep when plugged in\nlistener {\n    timeout = %s\n    condition_cmd = kirkshell idle plugged-in\n    condition_retry = 60\n    on-timeout = systemctl suspend\n}\n' "$plugged"
+    # With the lid closed, Kirkshell keeps the computer awake for a monitor
+    # that went away (it may only be asleep); unplugged from the charger too,
+    # it goes to sleep after a minute without a key press
+    if has_lid; then
+        printf '\n# Sleep with the lid closed, no monitor and no charger\nlistener {\n    timeout = 60\n    condition_cmd = kirkshell idle lid-alone\n    condition_retry = 30\n    on-timeout = systemctl suspend\n}\n'
+    fi
+    return 0
+}
+
+idle() {
+    case $1 in
+        daemon)
+            # your own settings, or the ones from Kirkshell Settings
+            local conf="$CONFIG/hypridle.conf" dir
+            if [ ! -f "$conf" ]; then
+                dir=${XDG_RUNTIME_DIR:-$CONFIG}
+                mkdir -p "$dir"
+                conf=$dir/kirkshell-hypridle.conf
+                idle_config > "$conf"
+            fi
+            exec hypridle -c "$conf" ;;
+        config)
+            idle_config ;;
+        dim)
+            # halve the screen brightness (remembering it), but only if it is not low already
+            local pct
+            pct=$(brightnessctl -m 2>/dev/null | head -1 | cut -d, -f4 | tr -d '%')
+            [ -n "$pct" ] && [ "$pct" -gt 20 ] && brightnessctl -q -s set "$((pct / 2))%"
+            exit 0 ;;
+        undim)
+            brightnessctl -q -r 2>/dev/null; exit 0 ;;
+        on-battery)
+            on_battery; exit ;;
+        plugged-in)
+            ! on_battery; exit ;;
+        lid-alone)
+            lid_alone; exit ;;
+    esac
+}
+
+# The terminal chosen in Kirkshell Settings (Plasma's setting, in
+# kdeglobals), running COMMAND if one is given
+terminal() {
+    local service line arg="-e" file dir dirs words
+    service=$(kreadconfig6 --file kdeglobals --group General --key TerminalService 2>/dev/null)
+    line=$(kreadconfig6 --file kdeglobals --group General --key TerminalApplication 2>/dev/null)
+    # its desktop file: the command, and how it runs another one
+    if [ -n "$service" ]; then
+        IFS=: read -ra dirs <<<"${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+        for dir in "${dirs[@]}"; do
+            if [ -f "$dir/applications/$service" ]; then file=$dir/applications/$service; break; fi
+        done
+    fi
+    if [ -n "$file" ]; then
+        line=$(sed -n '/^\[Desktop Entry\]/,/^\[/s/^Exec=//p' "$file" | head -n 1)
+    fi
+    [ -n "$line" ] || line=konsole
+    # (without the desktop file's %u and the like)
+    read -ra words <<<"$(printf '%s' "$line" | sed 's/ *%[a-zA-Z]//g; s/%%/%/g')"
+    [ $# -gt 0 ] || exec "${words[@]}"
+
+    if [ -n "$file" ] && grep -q '^X-TerminalArgExec=' "$file"; then
+        arg=$(sed -n '/^\[Desktop Entry\]/,/^\[/s/^X-TerminalArgExec=//p' "$file" | head -n 1)
+    else
+        case ${words[0]##*/} in
+            kitty|foot|footclient) arg= ;;
+            gnome-terminal|kgx|ptyxis) arg=-- ;;
+            xfce4-terminal|terminator) arg=-x ;;
+            wezterm|wezterm-gui)
+                [[ " ${words[*]} " == *" start "* ]] || words+=(start)
+                arg=-- ;;
+        esac
+    fi
+    # shellcheck disable=SC2086 # no word if it takes none
+    exec "${words[@]}" $arg "$@"
+}
+
+# A folder (the home folder if none) in the file manager chosen in Kirkshell
+# Settings; with --select FILE, the file's folder with it picked out (in
+# Dolphin and Files; others just open the folder)
+files() {
+    local target=${1:-$HOME} select=""
+    if [ "${1:-}" = --select ]; then
+        select=$2
+        target=$(dirname -- "$2")
+        case $(xdg-mime query default inode/directory 2>/dev/null) in
+            org.kde.dolphin.desktop) exec dolphin --select "$select" ;;
+            org.gnome.Nautilus.desktop) exec nautilus --select "$select" ;;
+        esac
+    fi
+    exec kioclient exec "$target"
+}
+
+case $1 in
+    lock)
+        ipc lock lock || { command -v hyprlock >/dev/null && exec hyprlock; } ;;
+    unlock)
+        ipc lock unlock ;;
+    logout)
+        ipc session logout ;;
+    launcher|search|clipboard|notifications|overview)
+        ipc shell "$1" ;;
+    screenshot)
+        screenshot "${@:2}" ;;
+    brightness)
+        pct=$(brightness "$2") && ipc osd brightness "${pct:-0}" ;;
+    kbd-brightness)
+        pct=$(brightness -d '*::kbd_backlight' "$2") && ipc osd keyboard "${pct:-0}" ;;
+    idle)
+        idle "$2" ;;
+    restart)
+        systemctl --user restart kirkshell-shell.service ;;
+    reload)
+        hyprctl reload >/dev/null ;;
+    exit)
+        # end the session (the logout screen closes apps first)
+        hyprctl dispatch 'hl.dsp.exit()' >/dev/null ;;
+    settings|displays)
+        page=${2:-}
+        [ "$1" = displays ] && page=displays
+        ipc settings open "$page" || { echo "kirkshell: Kirkshell is not running" >&2; exit 1; } ;;
+    terminal)
+        shift; terminal "$@" ;;
+    files)
+        shift; files "$@" ;;
+    titlebars)
+        shift; exec "$KIRKSHELL_DIR/bin/kirkshell-titlebars" "$@" ;;
+    tray)
+        case ${2:-} in
+            build|status) exec "$KIRKSHELL_DIR/bin/kirkshell-xembed-tray" "$2" ;;
+            *) echo "Usage: kirkshell tray build|status" >&2; exit 2 ;;
+        esac ;;
+    update)
+        shift; exec "$KIRKSHELL_DIR/install.sh" --update "$@" ;;
+    uninstall)
+        shift; exec "$KIRKSHELL_DIR/install.sh" --uninstall "$@" ;;
+    login-screen)
+        # (from a text console too, should the login screen not work)
+        case ${2:-} in
+            on|off) sudo /usr/local/lib/kirkshell/kirkshell-admin loginscreen "$2" >/dev/null || exit 1
+                    echo "You'll see it the next time you log out or start the computer." ;;
+            *) echo "Usage: kirkshell login-screen on|off" >&2; exit 2 ;;
+        esac ;;
+    check)
+        # works from a text console too, when Kirkshell won't start
+        command -v Hyprland >/dev/null || { echo "kirkshell: Hyprland is not installed" >&2; exit 1; }
+        if out=$(Hyprland --verify-config --config "$KIRKSHELL_DIR/hypr/hyprland.lua" 2>&1); then
+            echo "The settings are fine, $CONFIG/hyprland.lua included."
+        else
+            echo "Hyprland found a problem in the settings:"
+            printf '%s\n' "$out" | sed -n '/Config parsing result/,$p' | sed '1d;/^$/d;s/^/  /'
+            echo "If it is in $CONFIG/hyprland.lua, fix it there (for example: nano $CONFIG/hyprland.lua)."
+            exit 1
+        fi ;;
+    version)
+        git -C "$KIRKSHELL_DIR" log -1 --format='Kirkshell %h (%cs)' 2>/dev/null || echo Kirkshell ;;
+    ""|-h|--help|help)
+        sed -n '2,/^$/p' "$0" | sed '/^$/d;s/^# \{0,1\}//' ;;
+    *)
+        echo "kirkshell: unknown command '$1' (try: kirkshell help)" >&2; exit 2 ;;
+esac

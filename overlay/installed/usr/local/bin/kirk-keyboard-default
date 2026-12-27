@@ -1,0 +1,23 @@
+#!/bin/sh
+# Makes the keyboard layout chosen at installation the desktop's default too. The login screen reads it from
+# /etc/X11/xorg.conf.d/00-keyboard.conf ("localectl set-x11-keymap" writes that as well), the desktop from
+# /etc/xdg/kxkbrc. What you choose in Kirkshell Settings > Keyboard goes in ~/.config/kxkbrc, and comes first.
+#
+# The installer and every update run this. A kxkbrc there that kirki didn't write is left alone.
+R=${KIRK_TEST_ROOT:-}                 # tests only: a folder standing in for /
+from=$R/etc/X11/xorg.conf.d/00-keyboard.conf
+to=$R/etc/xdg/kxkbrc
+mark="# kirki: the keyboard layout of the login screen (written by kirk-keyboard-default)"
+
+[ -r "$from" ] || exit 0
+if [ -e "$to" ] && [ "$(head -n 1 "$to")" != "$mark" ]; then exit 0; fi
+option() { sed -n "s/^[[:space:]]*Option[[:space:]]*\"$1\"[[:space:]]*\"\\(.*\\)\".*/\\1/p" "$from" | tail -n 1; }
+layout=$(option XkbLayout) model=$(option XkbModel) variant=$(option XkbVariant) options=$(option XkbOptions)
+[ -n "$layout" ] || exit 0
+mkdir -p "${to%/*}"
+{
+  printf '%s\n[Layout]\nUse=true\nLayoutList=%s\n' "$mark" "$layout"
+  [ -z "$variant" ] || printf 'VariantList=%s\n' "$variant"
+  [ -z "$model" ] || printf 'Model=%s\n' "$model"
+  [ -z "$options" ] || printf 'Options=%s\nResetOldOptions=true\n' "$options"
+} > "$to.new" && chmod 644 "$to.new" && mv -f "$to.new" "$to"

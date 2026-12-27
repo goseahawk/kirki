@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=Kirkshell
+Description=Kirkshell's login screen, like its lock screen
+Author=Kirkshell
+Website=https://github.com/goseahawk/Kirkshell
+Type=sddm-theme
+Theme-Id=kirkshell
+Theme-API=2.0
+QtVersion=6
+MainScript=Main.qml
+ConfigFile=theme.conf

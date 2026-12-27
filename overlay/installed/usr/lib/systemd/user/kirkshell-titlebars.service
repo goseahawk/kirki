@@ -1,0 +1,15 @@
+[Unit]
+Description=Kirkshell: window title bars for the Hyprland installed
+Documentation=https://github.com/goseahawk/Kirkshell
+# Started as the session starts (bin/kirkshell-session-start), when Hyprland
+# is updated (kirkshell-titlebars.path) and every hour
+# (kirkshell-titlebars.timer). Builds what the title bars need for the
+# Hyprland installed: for the session, or after an update, ready for the next
+# login (bin/kirkshell-titlebars). Nothing to do takes a moment.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/kirkshell/bin/kirkshell-titlebars session
+Slice=background.slice
+# It waits for pacman to finish (an hour at most) and for the network
+TimeoutStartSec=2h

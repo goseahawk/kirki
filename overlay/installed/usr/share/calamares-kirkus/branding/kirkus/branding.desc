@@ -1,4 +1,4 @@
-# kirki look for the first-start setup. Palette: Ink #16171b, Bone #f3efe6, Marigold #f2a93b.
+# kirki look for the first-start setup. Palette: Ink #16171b, Bone #f3efe6, purple #8852f1 (behind white words).
 ---
 componentName:  kirkus
 welcomeStyleCalamares:   false
@@ -26,8 +26,8 @@ images:
 style:
     SidebarBackground:        "#16171b"
     SidebarText:              "#f3efe6"
-    SidebarTextCurrent:       "#16171b"
-    SidebarBackgroundCurrent: "#f2a93b"
+    SidebarTextCurrent:       "#ffffff"
+    SidebarBackgroundCurrent: "#8852f1"
 
 slideshow: ["welcome.png"]
 slideshowAPI: 2

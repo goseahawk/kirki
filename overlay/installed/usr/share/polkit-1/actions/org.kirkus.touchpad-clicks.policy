@@ -4,8 +4,8 @@
 <policyconfig>
   <vendor>kirki</vendor>
   <action id="org.kirkus.touchpad-clicks">
-    <description>Change whether the touchpad's physical clicks are used</description>
-    <message>Authentication is required to change the touchpad click setting</message>
+    <description>Change whether touchpads' physical clicks are ignored</description>
+    <message>Authentication is required to change whether a touchpad's physical clicks are ignored</message>
     <icon_name>input-touchpad</icon_name>
     <defaults>
       <allow_any>auth_admin</allow_any>

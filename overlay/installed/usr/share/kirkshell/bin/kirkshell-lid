@@ -1,0 +1,108 @@
+#!/bin/bash
+# Keeps the computer awake with its lid closed while a monitor is in use: it
+# holds logind (part of systemd) off the lid. Run by kirkshell-lid.service,
+# which Kirkshell's Hyprland settings start and stop as monitors come and go
+# (hypr/kirkshell/displays.lua); the session stops it when it ends.
+#
+# Letting go of the lid as soon as it is told to stop would put the computer
+# to sleep when you log out with the lid closed: Hyprland turns its monitors
+# off as it quits, and logind only counts a monitor while its picture is on,
+# so it sees a closed lid and no monitor until the login screen turns them on
+# again (and the screens stayed black until the lid was opened). So once told
+# to stop, this lets go when the lid is open, when no monitor is plugged in,
+# when the computer is shutting down or restarting, or when the login screen
+# (or a new session) has had a monitor on for a few seconds; after a minute at
+# the most. The service sends the stop signal to this script alone
+# (KillMode=mixed), so the lid stays held while it waits.
+
+set -u
+
+# (the tests use made-up ones, and shorter waits)
+SYS=${KIRKSHELL_SYS:-/sys}
+PROC=${KIRKSHELL_PROC:-/proc}
+WAIT=${KIRKSHELL_LID_WAIT:-60}      # seconds at the most
+STEADY=${KIRKSHELL_LID_STEADY:-3}   # seconds the login screen must have a monitor on
+
+lid_open() {   # (or there is no lid)
+    ! grep -qs closed "$PROC"/acpi/button/lid/*/state
+}
+
+# monitors plugged|on: is a monitor plugged in, or plugged in with its
+# picture on? Counted as logind counts them (logind-core.c in systemd): the
+# kinds of connector it takes for a monitor, not the laptop's own screen.
+monitors() {
+    local dir name
+    for dir in "$SYS"/class/drm/card*-*; do
+        name=${dir##*/}
+        case ${name#*-} in
+            VGA-* | DVI-I-* | DVI-D-* | SVIDEO-* | Component-* | DIN-* | DP-* | HDMI-A-* | HDMI-B-* | TV-*) ;;
+            *) continue ;;
+        esac
+        [ "$(cat "$dir/status" 2>/dev/null)" = disconnected ] && continue
+        if [ "$1" = on ] && [ "$(cat "$dir/enabled" 2>/dev/null)" != enabled ]; then
+            continue
+        fi
+        return 0
+    done
+    return 1
+}
+
+shutting_down() {   # (or restarting)
+    [ "$(systemctl is-system-running 2>/dev/null)" = stopping ]
+}
+
+# The session the screens belong to now (the login screen has one too)
+active_session() {
+    loginctl show-seat seat0 --property=ActiveSession --value 2>/dev/null
+}
+
+stop=no
+trap 'stop=yes' TERM INT
+
+systemd-inhibit --what=handle-lid-switch --who=Kirkshell \
+    "--why=A monitor is in use, so the computer stays awake with the lid closed" \
+    --mode=block sleep infinity &
+holder=$!
+# Kirkshell's session: its monitors don't count once it is told to stop
+session=$(active_session)
+
+# Hold the lid until told to stop (if logind says no, the holder ends)
+[ "$stop" = yes ] || wait "$holder"
+status=$?
+[ "$stop" = yes ] || exit "$status"
+
+# Told to stop: wait until letting go can't put the computer to sleep
+[ -n "$session" ] || session=$(active_session)
+steady=0
+deadline=$((SECONDS + WAIT))
+why="no monitor came on within $WAIT seconds"
+while [ "$SECONDS" -lt "$deadline" ]; do
+    if lid_open; then
+        why="the lid is open"
+        break
+    fi
+    if ! monitors plugged; then
+        why="no monitor is plugged in"
+        break
+    fi
+    if shutting_down; then
+        why="the computer is shutting down"
+        break
+    fi
+    now=$(active_session)
+    if [ -n "$now" ] && [ "$now" != "$session" ] && monitors on; then
+        steady=$((steady + 1))
+        if [ "$steady" -ge $((STEADY * 2)) ]; then
+            why="the login screen (or a new session) has a monitor on"
+            break
+        fi
+    else
+        steady=0
+    fi
+    sleep 0.5
+done
+
+echo "The lid is logind's again: $why"
+kill "$holder" 2>/dev/null
+wait "$holder" 2>/dev/null
+exit 0

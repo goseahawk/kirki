@@ -1,0 +1,36 @@
+[Desktop Entry]
+Type=Application
+Name=Kirkshell Settings
+GenericName=System Settings
+Comment=Screens, sound, network, printers, touchpad, keyboard, users, language and more
+Icon=preferences-system
+Exec="/usr/share/kirkshell/bin/kirkshell" settings
+Keywords=settings;control center;control panel;preferences;display;displays;screen;monitor;resolution;scale;refresh;rotate;arrange;lid;sound;volume;audio;network;wifi;wi-fi;bluetooth;printer;printers;printing;power;battery;notifications;appearance;dark;light;theme;font;touchpad;trackpad;tap;click;scroll;natural;mouse;pointer;speed;acceleration;keyboard;layout;wake;sleep;suspend;panel;clock;wallpaper;background;windows;title bars;tiling;desktops;default apps;browser;startup;autostart;login;users;user;account;password;picture;avatar;region;language;locale;formats;date;time;time zone;timezone;about;computer name;hostname;
+Categories=Settings;
+OnlyShowIn=Hyprland;
+Actions=Displays;Sound;Network;Printers;Users;
+
+[Desktop Action Displays]
+Name=Displays
+Icon=video-display
+Exec="/usr/share/kirkshell/bin/kirkshell" settings displays
+
+[Desktop Action Sound]
+Name=Sound
+Icon=audio-volume-high
+Exec="/usr/share/kirkshell/bin/kirkshell" settings sound
+
+[Desktop Action Network]
+Name=Network
+Icon=network-wireless
+Exec="/usr/share/kirkshell/bin/kirkshell" settings network
+
+[Desktop Action Printers]
+Name=Printers
+Icon=printer
+Exec="/usr/share/kirkshell/bin/kirkshell" settings printers
+
+[Desktop Action Users]
+Name=Users
+Icon=system-users
+Exec="/usr/share/kirkshell/bin/kirkshell" settings users

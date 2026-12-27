@@ -90,13 +90,16 @@ jobs:
           PUBLISH: ${{ inputs.publish }}
           NOTES: ${{ inputs.notes }}
         run: |
-          body="${NOTES:-kirki $VERSION for Apple Silicon}
+          # System Update shows what's above the "end of notes" line as this version's notes
+          body="${NOTES:-kirki $VERSION for Macs with Apple silicon.}
+
+          <!-- end of notes -->
 
           **Install:** on an Apple Silicon Mac (M1 or M2), open Terminal in macOS and run:
 
               curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh
 
-          Already running kirki? This release is applied automatically after your next \`sudo pacman -Syu\`."
+          Already running kirki? It updates by itself. To get this version now, open Kirkshell Settings > **Updates**."
           draft=()
           [[ $PUBLISH == Draft* ]] && draft=(--draft)
           gh release create "$VERSION" out/* \

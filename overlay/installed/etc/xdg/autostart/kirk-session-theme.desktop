@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Kirkshell's icons
+Exec=/usr/local/bin/kirk-session-theme
+OnlyShowIn=Hyprland;
+NoDisplay=true

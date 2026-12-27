@@ -1,0 +1,16 @@
+[Unit]
+Description=Kirkshell tray icons of older apps
+Documentation=https://github.com/goseahawk/Kirkshell
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+# Only with X11 apps around (Hyprland's XWayland)
+ConditionEnvironment=DISPLAY
+
+[Service]
+ExecStart=/usr/share/kirkshell/bin/kirkshell-xembed-tray
+Restart=on-failure
+RestartSec=2
+# It could not be built: the reason is in the log
+RestartPreventExitStatus=3
+Slice=background.slice

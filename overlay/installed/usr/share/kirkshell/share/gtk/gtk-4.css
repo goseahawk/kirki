@@ -1,0 +1,107 @@
+/* Kirkshell's look for GTK 4 and GNOME-style (libadwaita) apps. Their colors
+ * are in ~/.config/gtk-4.0/kirkshell.css, which the shell writes
+ * (quickshell/services/AppStyles.qml) and which reads this file. */
+
+/* Window buttons as on Kirkshell's own title bars (hypr/kirkshell/windows.lua):
+ * round, 16 px and 8 px apart, close in the accent color. In the pictures
+ * "success" is the sign and "warning" the circle, which is drawn here. */
+windowcontrols {
+  border-spacing: 0;
+}
+
+windowcontrols > button,
+headerbar.default-decoration windowcontrols > button {
+  min-width: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 4px;
+  border: none;
+  box-shadow: none;
+  background: none;
+  outline-offset: -2px;
+}
+
+windowcontrols > button > image,
+headerbar.default-decoration windowcontrols > button > image {
+  min-width: 16px;
+  min-height: 16px;
+  margin: 0;
+  padding: 0;
+  border-radius: 100%;
+  box-shadow: none;
+  color: inherit;
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+  background-image: -gtk-recolor(url("minimize-symbolic.svg"), success currentColor, warning transparent);
+  background-size: 16px 16px;
+  background-position: center;
+  background-repeat: no-repeat;
+  -gtk-icon-size: 16px;
+  -gtk-icon-transform: scale(0);
+}
+
+windowcontrols > button.maximize > image {
+  background-image: -gtk-recolor(url("maximize-symbolic.svg"), success currentColor, warning transparent);
+}
+
+windowcontrols > button.close > image {
+  color: var(--kirkshell-on-accent);
+  background-color: var(--kirkshell-accent);
+  background-image: -gtk-recolor(url("close-symbolic.svg"), success currentColor, warning transparent);
+}
+
+windowcontrols > button:hover > image {
+  background-color: color-mix(in srgb, currentColor 20%, transparent);
+}
+
+windowcontrols > button.close:hover > image {
+  background-color: color-mix(in srgb, var(--kirkshell-accent) 85%, var(--kirkshell-on-accent));
+}
+
+windowcontrols:backdrop > button > image,
+windowcontrols:backdrop > button.close > image {
+  color: inherit;
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+/* Links, checks and sliders keep their colors in windows in the background,
+ * where Breeze (the theme of plain GTK 4 apps) makes them almost as dark as
+ * what is behind them. GNOME-style apps have --accent-bg-color, which leaves
+ * theirs as they are. */
+*:link:backdrop,
+*:link:backdrop:hover,
+button:link > label:backdrop,
+button:backdrop:link {
+  color: var(--accent-color);
+}
+
+check:checked:backdrop:not(:disabled),
+check:indeterminate:backdrop:not(:disabled),
+radio:checked:backdrop:not(:disabled),
+radio:indeterminate:backdrop:not(:disabled) {
+  background-color: var(--accent-bg-color, alpha(@theme_button_decoration_hover_breeze, 0.33));
+  border-color: @theme_button_decoration_hover_breeze;
+}
+
+progressbar:backdrop:not(:disabled) progress,
+scale:not(:disabled) highlight:backdrop {
+  background-image: none;
+  background-color: var(--accent-bg-color, mix(@theme_bg_color_breeze, @theme_button_decoration_hover_breeze, 0.5));
+  border-color: @theme_button_decoration_hover_breeze;
+}
+
+/* Gray words, a little stronger to be easy to read (GNOME-style apps have
+ * 55%, and as here 90% with more contrast asked for; Breeze has 50%) */
+:root {
+  --dim-opacity: 65%;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --dim-opacity: 90%;
+  }
+}
+
+.dim-label,
+headerbar .subtitle {
+  opacity: var(--dim-opacity);
+}

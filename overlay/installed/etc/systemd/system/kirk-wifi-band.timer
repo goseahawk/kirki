@@ -1,0 +1,8 @@
+# Looks for 5 GHz again in a while: kirk-wifi-band starts this where Wi-Fi is on 2.4 GHz with Bluetooth headphones
+# connected, and the network has 5 GHz but isn't in reach there just now. (Nothing tells when it is again.)
+[Unit]
+Description=Look for Wi-Fi's 5 GHz again
+
+[Timer]
+OnActiveSec=5min
+Unit=kirk-wifi-band@later.service

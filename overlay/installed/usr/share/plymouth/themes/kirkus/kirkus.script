@@ -1,6 +1,6 @@
 // kirki boot splash (Plymouth "script" theme).
-// Ink background and the word "kirki", fading in while the system starts. It's centred on the
-// same spot where GRUB, the login screen and the Plasma splash draw the bird.
+// Ink background and the word "kirkus", fading in while the system starts. It's centred on the
+// same spot where GRUB and the login screen draw the bird.
 // Press Esc during boot to see the normal boot messages behind it.
 
 Window.SetBackgroundTopColor(0.086, 0.090, 0.106);      // Ink #16171b
