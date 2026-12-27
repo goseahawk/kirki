@@ -72,7 +72,7 @@ cleanup() (
     done
   done
 )
-trap 'cleanup; [[ -n ${loopdev-} ]] && losetup -d "$loopdev" 2>/dev/null; true' EXIT
+trap 'cleanup; [[ -n ${loopdev-} ]] && losetup -d "$loopdev" 2>/dev/null || true' EXIT
 
 # ---------------------------------------------------------------------------------------- base
 cleanup

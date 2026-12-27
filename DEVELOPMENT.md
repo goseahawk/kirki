@@ -91,7 +91,8 @@ What `build.sh` does:
    `out/kirki-VERSION-asahi.zip`, and writes `installer_data.json`, `install.sh` and checksums.
 
 **Size:** GitHub release files must be under 2 GiB, and the workflow stops if the zip is bigger.
-The package list in `image/setup.sh` is where to make room.
+The package list in `image/setup.sh` is where to make room. The December 2026 test build came to
+1923 MiB, with firmware for PC graphics and processors left out.
 
 ## Installing: `install.sh` and the Asahi installer
 
@@ -247,6 +248,6 @@ Pages → Source: **GitHub Actions**.
 ## Not yet confirmed on real hardware
 
 Everything here has only been checked by syntax checks and by running the scripts against mock commands and fake
-device trees. Not yet confirmed on a Mac: a complete image build, the install from macOS, the first start (GRUB theme
+device trees. The image builds on GitHub (December 2026). Not yet confirmed on a Mac: the install from macOS, the first start (GRUB theme
 and splash under U-Boot, Plymouth, the setup window), Kirkshell on Asahi's graphics (Hyprland, its title bars and
 tray icons, sleep, screens with a notch), and updates.

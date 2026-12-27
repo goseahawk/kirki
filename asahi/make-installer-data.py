@@ -48,7 +48,7 @@ def main():
         },
         "os_list": [
             {
-                "name": f"kirki {a.version} (KDE Plasma)",
+                "name": f"kirki {a.version}",
                 "default_os_name": "kirki",
                 "boot_object": "m1n1.bin",
                 "next_object": "m1n1/boot.bin",
