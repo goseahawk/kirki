@@ -40,6 +40,12 @@ mkdir -p /boot/efi/EFI/BOOT /boot/efi/m1n1
 touch /boot/efi/.builder
 # Arch Linux ARM's generic kernel doesn't run on Apple Silicon
 pacman -Q linux-aarch64 >/dev/null 2>&1 && pacman -Rdd --noconfirm linux-aarch64
+# Firmware for PC graphics and processors, which no Apple Silicon Mac can have: over 150 MB of the download
+# (GitHub allows 2 GiB). The rest stays, for USB Wi-Fi and Bluetooth sticks. "linux-firmware" is only a list of all
+# of them. The Mac's own firmware comes from macOS.
+for p in linux-firmware linux-firmware-{nvidia,intel,amdgpu,radeon,amd}; do
+  if pacman -Q "$p" >/dev/null 2>&1; then pacman -Rdd --noconfirm "$p"; fi
+done
 pacman -Syu --noconfirm
 
 # Required: without any of these there's no point carrying on.
@@ -57,7 +63,7 @@ PKGS=(
   kdialog kio-fuse qqc2-desktop-style python xorg-xhost
   sddm xf86-input-libinput plymouth
   # the first-start setup
-  calamares cage xorg-server-xwayland
+  calamares cage xorg-xwayland
 )
 # The desktop, Kirkshell: what it needs, from kirki's copy of it ("hyprland>=0.57", one per line)
 mapfile -t KIRKSHELL < "$SRC/overlay/installed/usr/share/kirkshell/packages"

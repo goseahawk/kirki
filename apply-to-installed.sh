@@ -94,7 +94,7 @@ echo "== packages: the newest from Arch Linux ARM and Asahi ALARM =="
 mapfile -t DESKTOP < <(sed 's/[<>=].*//' "$SRC/usr/share/kirkshell/packages")
 DESKTOP+=(sddm kio-fuse qqc2-desktop-style noto-fonts-emoji xorg-xhost)
 PKGS=("${DESKTOP[@]}" discover flatpak xf86-input-libinput plymouth power-profiles-daemon zram-generator
-      python calamares cage xorg-server-xwayland)
+      python calamares cage xorg-xwayland)
 # wanted, but not fatal if Arch Linux ARM doesn't have them (the same as in image/setup.sh)
 OPTIONAL=(fastfetch ufw plasma-firewall plasma-systemmonitor kimageformats)
 MISSING=()

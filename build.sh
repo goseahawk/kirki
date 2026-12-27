@@ -113,8 +113,8 @@ mount -o loop "$STAGE/root.img" "$IMG"
 for sv in @ @home @log @cache; do btrfs subvolume create "$IMG/$sv" >/dev/null; done
 umount "$IMG"
 # Mounted the way the installed system mounts it, so each part lands in its own subvolume.
-# zstd:9 here only makes the image smaller; the installed system writes with zstd:1.
-O=compress=zstd:9,noatime
+# zstd:15 here only makes the image smaller; the installed system writes with zstd:1.
+O=compress=zstd:15,noatime
 # One loop device for all four: a second one on the same file would look like a duplicate filesystem.
 loopdev=$(losetup --find --show "$STAGE/root.img")
 mount -o "$O,subvol=@" "$loopdev" "$IMG"
