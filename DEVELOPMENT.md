@@ -28,6 +28,9 @@ without a day of Arch's to follow.
 | `docs/` | the guide for users, with `README.md` and `UPDATING.md` |
 | `site/` | the website, published to GitHub Pages by `.github/workflows/website.yml` |
 | `.github/workflows/build-image.yml` | builds the image on GitHub's ARM servers and publishes a release |
+| `.github/workflows/follow-kirkus.yml` | brings over and publishes each new version of kirkus |
+| `kirkus-version` | the version and commit of kirkus that kirki has every change of |
+| `tools/` | `follow-kirkus.py` brings over a version of kirkus, `check.sh` checks the result |
 
 ## How a Mac starts kirki
 
@@ -210,12 +213,28 @@ for. kirkus has them built by a workflow, for x86. Here `image/setup.sh` builds 
 `/usr/lib/kirkus/kirkshell`; if that fails, or Hyprland is updated later, Kirkshell builds its own on the Mac at the
 next login (a minute or two, and online the first time). They're never in the repository.
 
-## Bringing over changes from kirkus
+## Following kirkus
 
-kirki has everything from kirkus up to commit `68dd5ef` (December 27, 2026). Update this line when you bring over more.
+kirki is kirkus for Macs with Apple silicon, and has the same versions: kirki 26.12.31 is kirkus 26.12.31, with the
+newest packages from Arch Linux ARM. The **Follow kirkus** workflow sees to it. Every hour it looks for a new
+release of kirkus, and then:
 
-Look at what changed since then (`git diff 68dd5ef..main` in kirkus), and bring over what isn't about PCs. For
-`kirkshell/source`, take kirkus's changes, keep kirki's names and texts, and run `kirkshell/update.sh`.
+1. `tools/follow-kirkus.py VERSION` brings over what changed since the commit in `kirkus-version`. It merges each
+   file three ways, with the shown name changed to kirki first, and runs `kirkshell/update.sh`.
+2. `tools/check.sh` checks the result. It can't try the desktop: kirkus's own workflows did, on x86.
+3. It commits that to main, builds the image and publishes it under the same version, with kirkus's release notes
+   (without what's about PCs). Every Mac with kirki installs it within hours.
+
+If a change clashes with kirki's own, or the checks or the build fail, nothing is published and it opens an issue. A
+clash: run `tools/follow-kirkus.py VERSION` on a copy, keep both changes in the files it names, run
+`kirkshell/update.sh` and `tools/check.sh`, commit and push to main; the workflow does the rest. The rest it tries
+again once a day. The update scripts (`kirk-update`, `kirk-auto-update`, `backend.py`, the Updates page) differ most
+from kirkus's, so that's where to expect clashes.
+
+The commit's message also lists what changed in kirkus but isn't brought over, because kirki has its own (`BY_HAND`
+in the script): the guide, the website, branding, the build, and the installer's package list, whose counterpart
+is `image/setup.sh`. Look at it now and then. To hold kirki back: Actions → Follow kirkus → … → Disable workflow.
+
 Left out on purpose:
 
 - the Arch date and all that belongs to it: `arch-date`, `kirk-mirrorlist`, the weekly release, the long jump test
@@ -226,8 +245,9 @@ Left out on purpose:
 
 ## Versions and releases
 
-Versions are the build date, `YY.MM.DD`, or `YY.MM.DD.N` for later builds the same day, as on kirkus
-for PCs. Tag releases with the bare version. A release must contain every file in `out/`:
+kirki's versions are kirkus's (see "Following kirkus"). A build of kirki's own in between, for a fix that's only
+about Macs, adds a number to the latest one: `26.12.31.1`. **Build image** picks that by itself when the version is
+left empty. Tag releases with the bare version. A release must contain every file in `out/`:
 `install.sh`, `installer_data.json` and the zip with its checksum. The workflow does this.
 
 Published releases reach every installed system by themselves within hours, and new installs at

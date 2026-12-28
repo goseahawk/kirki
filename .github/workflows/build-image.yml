@@ -1,12 +1,12 @@
 # Builds the kirki for Apple Silicon image on GitHub's ARM servers and (optionally) publishes it as a
-# release. Run it from the Actions tab: "Build image" -> "Run workflow".
+# release. Run it from the Actions tab: "Build image" -> "Run workflow". The Follow kirkus workflow runs it too.
 name: Build image
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version, YY.MM.DD (leave empty for today's date; a second build the same day becomes YY.MM.DD.1)"
+        description: "Version (leave empty for kirkus's, from kirkus-version; if kirki has that one already, it becomes YY.MM.DD.1)"
         required: false
         default: ""
       publish:
@@ -21,6 +21,21 @@ on:
         description: "Release notes (optional)"
         required: false
         default: ""
+  workflow_call:               # from the Follow kirkus workflow
+    inputs:
+      version:
+        type: string
+        default: ""
+      publish:
+        type: string
+        default: "Publish release"
+      notes:
+        type: string
+        default: ""
+      ref:
+        description: "The commit to build"
+        type: string
+        default: ""
 
 permissions:
   contents: write          # to create the tag and the release
@@ -29,15 +44,14 @@ concurrency:
   group: build-image
   cancel-in-progress: false
 
-env:
-  TZ: America/New_York     # "today's date" for the version
-
 jobs:
   build:
     runs-on: ubuntu-24.04-arm      # 64-bit ARM, so nothing is emulated
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Choose the version
         env:
@@ -48,8 +62,17 @@ jobs:
           exists() { gh release view "$1" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; }
           v="$INPUT_VERSION"
           if [[ -z $v ]]; then
-            v=$(date +%y.%m.%d); n=0
-            while [[ $PUBLISH != Just* ]] && exists "$v"; do n=$((n + 1)); v="$(date +%y.%m.%d).$n"; done
+            # kirkus's version. If kirki has that one, or a newer one, this is kirki's own next build: the latest
+            # version's date with the next free .1, .2, ...
+            v=$(sed -n 's/^version=//p' kirkus-version)
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null) || latest=
+            if [[ -n $latest && $(printf '%s\n' "$v" "$latest" | sort -V | tail -1) == "$latest" ]]; then v=$latest; fi
+            if [[ $v == "$latest" ]] || exists "$v"; then
+              day=$(cut -d. -f1-3 <<<"$v"); n=$(cut -d. -f4 <<<"$v")
+              n=$((${n:-0} + 1))
+              while exists "$day.$n"; do n=$((n + 1)); done
+              v=$day.$n
+            fi
           fi
           if ! [[ $v =~ ^[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$ ]]; then
             echo "::error::Version must look like 26.11.18, got '$v'"; exit 1
@@ -103,7 +126,7 @@ jobs:
           draft=()
           [[ $PUBLISH == Draft* ]] && draft=(--draft)
           gh release create "$VERSION" out/* \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
             --title "kirki $VERSION" --notes "$body" "${draft[@]}"
 
       - name: Keep the image with this run

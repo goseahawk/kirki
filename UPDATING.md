@@ -55,8 +55,8 @@ A new version of kirki brings what's new in kirki itself and in its desktop,
 Asahi ALARM.
 
 On **Updates**, **What's New** says what changed. **Versions** has the notes of earlier ones too, and **History**
-has every update your Mac got. Versions are named after the day they were made: kirki 26.12.28 is from
-December 28, 2026. Yours is at the top of **Updates**, and on **About**.
+has every update your Mac got. kirki has the same versions as [kirkus](https://github.com/goseahawk/kirkus), its
+twin for PCs, named after the day they were made: 26.12.31 is from December 31, 2026. Yours is at the top of **Updates**, and on **About**.
 
 ## If an update breaks something
 

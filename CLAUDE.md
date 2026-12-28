@@ -8,10 +8,10 @@ installer writes from macOS, a setup window (Calamares) on the first start, and 
 branding and self-updating as kirkus. How it works inside is in `DEVELOPMENT.md`; read that before
 changing anything.
 
-- `overlay/installed` started as a copy of kirkus's. Desktop and branding changes made in kirkus
-  should usually be brought over here too (and the other way round); hardware, boot and update
-  scripts differ on purpose. DEVELOPMENT.md → "Bringing over changes from kirkus" says up to which commit
-  kirki has them and what's left out; update it each time. For anything about the shared desktop, kirkus's
+- **kirki is just kirkus on an Apple Silicon Mac, and follows its versions.** The Follow kirkus workflow brings each
+  kirkus release over (`tools/follow-kirkus.py`) and publishes it under the same version. So make shared changes in
+  kirkus, not here, and keep kirki's own differences few and small: each is a possible clash. Hardware, boot and
+  update scripts differ on purpose. DEVELOPMENT.md → "Following kirkus" has what's left out. For anything about the shared desktop, kirkus's
   CLAUDE.md and DEVELOPMENT.md hold here too.
 - The name shown to people is **kirki** everywhere (os-release, boot menu, setup window, theme names,
   website, release files). Internal IDs keep kirkus's names so changes carry over between the two:
@@ -44,7 +44,8 @@ changing anything.
 
 ## Rules that matter
 
-- **Versions** are `YY.MM.DD`, or `YY.MM.DD.N` for later builds the same day. Release tags are the
+- **Versions** are kirkus's: `YY.MM.DD`, or `YY.MM.DD.N`. kirki's own builds in between add the next `.N` to the
+  latest one. `kirkus-version` is written by `tools/follow-kirkus.py`. Release tags are the
   bare version (no `v`). `kirk-update` compares versions with `sort -V`.
 - **Published releases go to every installed system automatically** (within hours),
   and to every new install (the install command follows the latest release). Test with a draft
@@ -103,7 +104,7 @@ changing anything.
 There's no way to boot kirki or build the image from here (no ARM machine, and Arch Linux ARM's
 servers are blocked), so:
 
-- Syntax-check every script (`bash -n`, `sh -n`, `python3 -m py_compile`) and validate XML/JSON.
+- `tools/check.sh` syntax-checks every script, validates XML/JSON and runs the Kirkshell tests that work anywhere.
 - Test scripts against mocks of the commands they call (pacman, nmcli, gdbus, curl, kdialog), with
   paths redirected to a temporary folder, covering each case. `kirk-detect` takes
   `KIRK_DT` / `KIRK_SYS` for a fake device tree and sysfs.

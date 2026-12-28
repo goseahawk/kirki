@@ -11,7 +11,7 @@
 # image and the updates, and which version it is.
 #
 # New versions of Kirkshell come by way of kirkus, which merges them into its own copy: DEVELOPMENT.md,
-# "Bringing over changes from kirkus". Look at the result (git status, git diff), then commit it.
+# "Following kirkus". Look at the result (git status, git diff), then commit it.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$HERE/source
